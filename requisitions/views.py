@@ -17,13 +17,13 @@ import csv
 from io import BytesIO
 from .forms import RequisitionForm, RequisitionItemFormSet, StockForm
 from .analytics import train_arima_model
-from django.shortcuts import render, redirect
-
+import matplotlib
+import matplotlib.pyplot as plt
 
 try:
-    import matplotlib
+    
     matplotlib.use('Agg')  # Use non-GUI backend for server-side chart generation
-    import matplotlib.pyplot as plt
+    
 except ImportError:
     matplotlib = None
     plt = None
@@ -542,9 +542,7 @@ def dashboard(request):
         'history': history,
         'forecast': forecast
     })
-from django.http import JsonResponse
-from .models import RequisitionItem
-from .analytics import train_arima_model
+
 
 def arima_forecast(request):
     if plt is None:
