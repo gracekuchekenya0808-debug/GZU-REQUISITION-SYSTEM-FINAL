@@ -1,12 +1,11 @@
 from statsmodels.tsa.arima.model import ARIMA
 import pandas as pd
-from .models import Requisition, RequisitionItem, Item, Profile, Notification, Approval, Fulfillment
+from .models import Requisition, RequisitionItem, Item, Profile, Notification, Approval, Fulfillment, Department
 from django.core.mail import send_mail
 from django.conf import settings
 from django.contrib import messages
 from django.db.models import Count, F, Sum
 from django.contrib.auth.models import User
-from django.contrib.admin.views.decorators import staff_member_required
 from django.core.exceptions import PermissionDenied
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse, JsonResponse
@@ -18,10 +17,8 @@ import csv
 from io import BytesIO
 from .forms import RequisitionForm, RequisitionItemFormSet, StockForm
 from .analytics import train_arima_model
-import pandas as pd
 from django.shortcuts import render, redirect
-from django.contrib.auth.decorators import login_required
-from .models import Requisition, RequisitionItem
+
 
 try:
     import matplotlib
@@ -33,7 +30,17 @@ except ImportError:
 
 
 def is_admin_or_head(user):
-    return user.is_staff or user.profile.role == 'head'
+    return is_effective_admin(user) or is_hod(user)
+
+
+def is_hod(user):
+    profile = getattr(user, 'profile', None)
+    return bool(profile and profile.role == 'head' and profile.department)
+
+
+def is_effective_admin(user):
+    # HOD accounts must stay department-scoped even if is_staff=True.
+    return user.is_staff and not is_hod(user)
 
 
 
@@ -116,7 +123,7 @@ def requisition_detail(request, pk):
     if not (
         (profile and profile.role == 'head' and profile.department == req.department) or
         user == req.requester or
-        user.is_staff
+        is_effective_admin(user)
     ):
         messages.error(request, "You do not have permission to view this requisition.")
         return redirect('requisition_list')
@@ -135,7 +142,7 @@ def requisition_approve(request, pk):
     profile = getattr(request.user, 'profile', None)
     if not (
         (profile and profile.role == 'head' and profile.department == req.department) or
-        request.user.is_staff
+        is_effective_admin(request.user)
     ):
         messages.error(request, "You are not allowed to approve this requisition.")
         return redirect('requisition_list')
@@ -283,7 +290,7 @@ def requisition_fulfill(request, pk):
     profile = getattr(request.user, 'profile', None)
     if not (
         (profile and profile.role == 'head' and profile.department == req.department) or
-        request.user.is_staff
+        is_effective_admin(request.user)
     ):
         messages.error(request, "You are not allowed to fulfill this requisition.")
         return redirect('requisition_list')
@@ -305,7 +312,7 @@ def delete_requisition(request, pk):
     profile = getattr(request.user, 'profile', None)
     if not (
         (profile and profile.role == 'head' and profile.department == req.department) or
-        request.user.is_staff
+        is_effective_admin(request.user)
     ):
         messages.error(request, "You do not have permission to delete this requisition.")
         return redirect('requisition_list')
@@ -338,15 +345,15 @@ def requisition_list(request):
     # Get filter from URL (e.g. ?status=submitted)
     status_filter = request.GET.get('status')
 
-    # Admin/staff should always see all requisitions first.
-    if user.is_staff:
-        qs = Requisition.objects.exclude(status='deleted').order_by('-created')
-
-    # HOD → only their department (excluding deleted)
-    elif profile and profile.role == 'head' and profile.department:
+    # HOD always remains department-scoped.
+    if profile and profile.role == 'head' and profile.department:
         qs = Requisition.objects.filter(
             department=profile.department
         ).exclude(status='deleted').order_by('-created')
+
+    # Effective admin sees all requisitions.
+    elif is_effective_admin(user):
+        qs = Requisition.objects.exclude(status='deleted').order_by('-created')
 
     # Normal user → only their own (excluding deleted)
     elif profile:
@@ -373,7 +380,6 @@ def requisition_list(request):
 @login_required
 def dashboard_data(request):
     # Example: monthly counts of requests per item for past 12 months
-    import pandas as pd
     from django.db.models import Count
     # Build time series: aggregate RequisitionItem by month
     q = RequisitionItem.objects.select_related('requisition','item').all()
@@ -402,7 +408,6 @@ def demand_chart_image(request):
     if plt is None:
         return HttpResponse("Matplotlib is not installed on this server.", status=503)
     try:
-        import pandas as pd
         
         # Get the data
         q = RequisitionItem.objects.select_related('requisition','item').all()
@@ -484,10 +489,10 @@ def dashboard(request):
     profile = getattr(request.user, 'profile', None)
 
     # ---------- COUNTS ----------
-    if request.user.is_staff:
-        qs = Requisition.objects.all()
-    elif profile and profile.role == 'head':
+    if profile and profile.role == 'head':
         qs = Requisition.objects.filter(department=profile.department)
+    elif is_effective_admin(request.user):
+        qs = Requisition.objects.all()
     else:
         return redirect('user_home')
 
@@ -511,7 +516,7 @@ def dashboard(request):
         df['created'] = pd.to_datetime(df['requisition__created'])
 
         monthly_data = df.groupby(
-            pd.Grouper(key='created', freq='M')
+            pd.Grouper(key='created', freq='ME')
         )['quantity'].sum()
 
         history = monthly_data.tolist()
@@ -538,7 +543,6 @@ def dashboard(request):
         'forecast': forecast
     })
 from django.http import JsonResponse
-import pandas as pd
 from .models import RequisitionItem
 from .analytics import train_arima_model
 
@@ -611,8 +615,10 @@ def arima_forecast(request):
     plt.close()
 
     return HttpResponse(buffer.getvalue(), content_type="image/png")
-@staff_member_required
+@login_required
 def user_list(request):
+    if not is_effective_admin(request.user):
+        raise PermissionDenied
     users = User.objects.select_related('profile').all()
     return render(request, "requisitions/user_list.html", {"users": users})
 
@@ -626,7 +632,7 @@ def hod_print_requisitions(request):
     profile = getattr(request.user, 'profile', None)
     
     # Only HODs or Admins can access
-    if not (profile and profile.role == 'head' or request.user.is_staff):
+    if not ((profile and profile.role == 'head') or is_effective_admin(request.user)):
         from django.core.exceptions import PermissionDenied
         raise PermissionDenied
 
@@ -653,13 +659,19 @@ def hod_print_requisitions(request):
 
 @login_required
 def hod_view_stock(request):
-    if not (request.user.is_staff or request.user.profile.role == 'head'):
+    profile = getattr(request.user, 'profile', None)
+    if not (is_effective_admin(request.user) or (profile and profile.role == 'head')):
         from django.core.exceptions import PermissionDenied
         raise PermissionDenied
 
     items = Item.objects.all().order_by('name')
+    can_add_stock = is_effective_admin(request.user)
 
-    return render(request, "requisitions/hod_stock.html", {"items": items})
+    return render(
+        request,
+        "requisitions/hod_stock.html",
+        {"items": items, "can_add_stock": can_add_stock}
+    )
 
 from django.contrib.auth import login
 from django.contrib.auth.forms import AuthenticationForm
@@ -672,9 +684,9 @@ def login_view(request):
         login(request, user)
 
         # Role-based redirect
-        if user.is_staff:
+        if user.profile.role == 'head':
             return redirect('dashboard')
-        elif user.profile.role == 'head':
+        elif is_effective_admin(user):
             return redirect('dashboard')
         else:
             return redirect('user_home')
@@ -702,7 +714,7 @@ def print_requisition(request, pk):
     if not (
         (profile and profile.role == 'head' and profile.department == req.department) or
         user == req.requester or
-        user.is_staff
+        is_effective_admin(user)
     ):
         from django.core.exceptions import PermissionDenied
         raise PermissionDenied
@@ -835,9 +847,11 @@ def activate_department_user(request, user_id):
     return redirect('manage_department_users')
 
 
-@staff_member_required
+@login_required
 def activate_user(request, user_id):
     """View for admin to activate users"""
+    if not is_effective_admin(request.user):
+        raise PermissionDenied
     user_to_activate = get_object_or_404(User, id=user_id)
     
     # Cannot activate yourself if you're already active (but allow if inactive)
@@ -854,9 +868,11 @@ def activate_user(request, user_id):
     return redirect('user_list')
 
 
-@staff_member_required
+@login_required
 def deactivate_user(request, user_id):
     """View for admin to deactivate users"""
+    if not is_effective_admin(request.user):
+        raise PermissionDenied
     user_to_deactivate = get_object_or_404(User, id=user_id)
     
     # Cannot deactivate yourself
@@ -898,11 +914,8 @@ def find_or_merge_existing_item(name):
 
 @login_required
 def add_stock(request):
-
-    profile = getattr(request.user, 'profile', None)
-
-    # Restrict to HOD only
-    if not (profile and profile.role == 'head'):
+    # Restrict stock creation/update to effective admins only.
+    if not is_effective_admin(request.user):
         raise PermissionDenied
 
     if request.method == 'POST':
@@ -940,9 +953,8 @@ def add_stock(request):
 @login_required
 def trends_view(request):
     profile = getattr(request.user, 'profile', None)
+    show_department_chart = is_effective_admin(request.user)
     req_items = RequisitionItem.objects.select_related('requisition', 'item')
-
-    # HOD sees their own department trends; admin sees all departments.
     if profile and profile.role == 'head' and profile.department:
         req_items = req_items.filter(requisition__department=profile.department)
 
@@ -963,7 +975,10 @@ def trends_view(request):
             {
                 'top_item_names': [],
                 'top_item_totals': [],
-                'chosen_item_name': '',
+                'show_department_chart': show_department_chart,
+                'department_labels': [],
+                'department_history_totals': [],
+                'department_forecast_totals': [],
                 'history_labels': [],
                 'history_values': [],
                 'forecast_labels': [],
@@ -985,7 +1000,6 @@ def trends_view(request):
 
     top_item_names = top_items
     top_item_totals = [int(item_totals[item]) for item in top_items]
-    chosen_item_name = top_items[0] if top_items else ''
 
     # Build ARIMA forecast per top item to estimate future most-requested items.
     future_item_totals = {}
@@ -1035,6 +1049,59 @@ def trends_view(request):
                 ]
             chosen_item_forecast_values = forecast_values
 
+    # Department demand comparison for middle chart (highest to lowest).
+    if profile and profile.role == 'head' and profile.department:
+        all_departments = [profile.department]
+    else:
+        all_departments = list(Department.objects.order_by('name'))
+    department_history = {}
+    department_forecast = {}
+
+    for dept in all_departments:
+        dept_items = req_items.filter(requisition__department=dept)
+        dept_rows = [
+            {
+                'date': d.requisition.created.date(),
+                'quantity': d.quantity,
+            }
+            for d in dept_items
+        ]
+
+        if not dept_rows:
+            department_history[dept.name] = 0
+            department_forecast[dept.name] = 0
+            continue
+
+        dept_df = pd.DataFrame(dept_rows)
+        dept_df['month'] = pd.to_datetime(dept_df['date']).dt.to_period('M').dt.to_timestamp()
+        dept_monthly = (
+            dept_df.groupby('month')['quantity']
+            .sum()
+            .sort_index()
+            .asfreq('MS', fill_value=0)
+        )
+
+        history_total = int(dept_monthly.sum())
+        if len(dept_monthly) >= 3:
+            try:
+                _, dept_forecast_series = train_arima_model(dept_monthly)
+                forecast_total = int(sum(max(0, int(round(v))) for v in dept_forecast_series.tolist()))
+            except Exception:
+                last_val = int(dept_monthly.iloc[-1]) if len(dept_monthly) else 0
+                forecast_total = last_val * 3
+        else:
+            last_val = int(dept_monthly.iloc[-1]) if len(dept_monthly) else 0
+            forecast_total = last_val * 3
+
+        department_history[dept.name] = history_total
+        department_forecast[dept.name] = forecast_total
+
+    sorted_departments = sorted(
+        [dept.name for dept in all_departments],
+        key=lambda name: (department_history.get(name, 0) + department_forecast.get(name, 0)),
+        reverse=True,
+    )
+
     sorted_future_items = sorted(
         future_item_totals.items(),
         key=lambda x: x[1],
@@ -1046,7 +1113,10 @@ def trends_view(request):
     context = {
         'top_item_names': top_item_names,
         'top_item_totals': top_item_totals,
-        'chosen_item_name': chosen_item_name,
+        'show_department_chart': show_department_chart,
+        'department_labels': sorted_departments,
+        'department_history_totals': [department_history.get(name, 0) for name in sorted_departments],
+        'department_forecast_totals': [department_forecast.get(name, 0) for name in sorted_departments],
         'history_labels': chosen_item_history_labels,
         'history_values': chosen_item_history_values,
         'forecast_labels': chosen_item_forecast_labels,

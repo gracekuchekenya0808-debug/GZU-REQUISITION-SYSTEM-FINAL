@@ -9,18 +9,12 @@
     <canvas id="topItemsChart" width="800" height="300"></canvas>
 </div>
 
+{% if show_department_chart %}
 <div class="mb-5">
-    <h5>Top Item Historical vs ARIMA Forecast</h5>
-    <p class="text-muted mb-2">
-        Item shown:
-        {% if chosen_item_name %}
-            <strong>{{ chosen_item_name }}</strong>
-        {% else %}
-            <strong>No item data available</strong>
-        {% endif %}
-    </p>
+    <h5>Department Demand Ranking (Historical + Next 3 Months Forecast)</h5>
     <canvas id="trendChart" width="800" height="350"></canvas>
 </div>
+{% endif %}
 
 <div class="mb-4">
     <h5>Items Likely to be Requested More (Next 3 Months)</h5>
@@ -29,6 +23,10 @@
 
 {{ top_item_names|json_script:"top-item-names-data" }}
 {{ top_item_totals|json_script:"top-item-totals-data" }}
+{{ show_department_chart|json_script:"show-department-chart-data" }}
+{{ department_labels|json_script:"department-labels-data" }}
+{{ department_history_totals|json_script:"department-history-data" }}
+{{ department_forecast_totals|json_script:"department-forecast-data" }}
 {{ history_labels|json_script:"history-labels-data" }}
 {{ history_values|json_script:"history-values-data" }}
 {{ forecast_labels|json_script:"forecast-labels-data" }}
@@ -41,13 +39,16 @@
 <script>
     const topItemNames = JSON.parse(document.getElementById('top-item-names-data').textContent);
     const topItemTotals = JSON.parse(document.getElementById('top-item-totals-data').textContent);
+    const showDepartmentChart = JSON.parse(document.getElementById('show-department-chart-data').textContent);
+    const departmentLabels = JSON.parse(document.getElementById('department-labels-data').textContent);
+    const departmentHistoryTotals = JSON.parse(document.getElementById('department-history-data').textContent);
+    const departmentForecastTotals = JSON.parse(document.getElementById('department-forecast-data').textContent);
     const historyLabels = JSON.parse(document.getElementById('history-labels-data').textContent);
     const historyValues = JSON.parse(document.getElementById('history-values-data').textContent);
     const forecastLabels = JSON.parse(document.getElementById('forecast-labels-data').textContent);
     const forecastValues = JSON.parse(document.getElementById('forecast-values-data').textContent);
     const futureItemNames = JSON.parse(document.getElementById('future-item-names-data').textContent);
     const futureItemTotals = JSON.parse(document.getElementById('future-item-totals-data').textContent);
-    const chosenItemName = "{{ chosen_item_name|escapejs }}";
 
     new Chart(document.getElementById('topItemsChart'), {
         type: 'bar',
@@ -72,49 +73,39 @@
         }
     });
 
-    new Chart(document.getElementById('trendChart'), {
-        type: 'line',
-        data: {
-            labels: Array.from(new Set([...historyLabels, ...forecastLabels])),
-            datasets: [
-                {
-                    label: chosenItemName ? `Historical Demand (${chosenItemName})` : "Historical Demand",
-                    data: Array.from(new Set([...historyLabels, ...forecastLabels])).map((label) => {
-                        const idx = historyLabels.indexOf(label);
-                        return idx >= 0 ? historyValues[idx] : null;
-                    }),
-                    borderColor: "blue",
-                    fill: false,
-                    tension: 0.2,
-                    pointRadius: 4,
-                    pointHoverRadius: 6,
-                    borderWidth: 3,
-                    spanGaps: true
+    if (showDepartmentChart) {
+        new Chart(document.getElementById('trendChart'), {
+            type: 'bar',
+            data: {
+                labels: departmentLabels,
+                datasets: [
+                    {
+                        label: "Historical Requests",
+                        data: departmentHistoryTotals,
+                        backgroundColor: "rgba(54, 162, 235, 0.5)",
+                        borderColor: "rgba(54, 162, 235, 1)",
+                        borderWidth: 1
+                    },
+                    {
+                        label: "Forecast Requests (Next 3 Months)",
+                        data: departmentForecastTotals,
+                        backgroundColor: "rgba(255, 99, 132, 0.45)",
+                        borderColor: "rgba(255, 99, 132, 1)",
+                        borderWidth: 1
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: { display: true }
                 },
-                {
-                    label: chosenItemName ? `ARIMA Forecast (${chosenItemName})` : "ARIMA Forecast",
-                    data: Array.from(new Set([...historyLabels, ...forecastLabels])).map((label) => {
-                        const idx = forecastLabels.indexOf(label);
-                        return idx >= 0 ? forecastValues[idx] : null;
-                    }),
-                    borderColor: "red",
-                    borderDash: [6, 6],
-                    fill: false,
-                    tension: 0.2,
-                    pointRadius: 3,
-                    pointHoverRadius: 5,
-                    borderWidth: 2,
-                    spanGaps: true
+                scales: {
+                    y: { beginAtZero: true }
                 }
-            ]
-        },
-        options: {
-            responsive: true,
-            scales: {
-                y: { beginAtZero: true }
             }
-        }
-    });
+        });
+    }
 
     new Chart(document.getElementById('futureItemsChart'), {
         type: 'bar',

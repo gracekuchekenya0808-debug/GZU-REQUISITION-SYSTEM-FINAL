@@ -8,7 +8,7 @@
     <div class="d-flex justify-content-between align-items-center mb-4">
       <h2 class="card-title mb-0">Stock in Department</h2>
 
-      {% if user.profile and user.profile.role == 'head' %}
+      {% if can_add_stock %}
         <a href="{% url 'add_stock' %}" class="btn btn-success">
           Add Stock
         </a>
