@@ -8,7 +8,7 @@ if defined _OLD_CODEPAGE (
     "%SystemRoot%\System32\chcp.com" 65001 > nul
 )
 
-set VIRTUAL_ENV=C:\Users\DELL\Desktop\gzu_ai_requsition\gzu_requisitions\venv
+set VIRTUAL_ENV=C:\Users\DELL\Desktop\PART 4.2 SYSTEM\venv
 
 if not defined PROMPT set PROMPT=$P$G
 

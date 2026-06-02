@@ -1,78 +1,556 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>GZU Requisitions</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}GZU Requisitions{% endblock %}</title>
 
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+
+  <style>
+    :root {
+      --app-bg: #f6f7f9;
+      --surface: #ffffff;
+      --ink: #202623;
+      --muted: #6b7280;
+      --line: #dfe4e1;
+      --brand: #1f8a5b;
+      --brand-dark: #176747;
+      --sidebar: #1e2521;
+      --sidebar-soft: #29322d;
+      --warning: #b7791f;
+      --danger: #b42318;
+      --info: #2563eb;
+    }
+
+    body {
+      min-height: 100vh;
+      background: var(--app-bg);
+      color: var(--ink);
+      font-size: 15px;
+      letter-spacing: 0;
+    }
+
+    a {
+      color: var(--brand-dark);
+    }
+
+    .app-shell {
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+    }
+
+    .app-sidebar {
+      background: var(--sidebar);
+      color: #f8faf9;
+      padding: 18px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+    }
+
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: #fff;
+      text-decoration: none;
+      margin-bottom: 24px;
+    }
+
+    .brand-mark {
+      width: 42px;
+      height: 42px;
+      border-radius: 8px;
+      background: var(--brand);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      letter-spacing: 0;
+    }
+
+    .brand-title {
+      display: block;
+      font-weight: 700;
+      line-height: 1.1;
+    }
+
+    .brand-subtitle {
+      display: block;
+      color: #b9c3bd;
+      font-size: 12px;
+      margin-top: 2px;
+    }
+
+    .nav-section-label {
+      color: #9eaaa4;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      margin: 18px 10px 8px;
+    }
+
+    .app-nav {
+      display: grid;
+      gap: 5px;
+    }
+
+    .app-nav a,
+    .logout-link {
+      min-height: 40px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 10px;
+      border-radius: 8px;
+      color: #dbe3df;
+      text-decoration: none;
+      border: 0;
+      background: transparent;
+      text-align: left;
+      width: 100%;
+    }
+
+    .app-nav a:hover,
+    .logout-link:hover,
+    .app-nav a.active {
+      background: var(--sidebar-soft);
+      color: #fff;
+    }
+
+    .app-nav svg,
+    .btn svg,
+    .page-actions svg {
+      width: 17px;
+      height: 17px;
+      flex: 0 0 auto;
+    }
+
+    .app-main {
+      min-width: 0;
+    }
+
+    .topbar {
+      min-height: 68px;
+      background: rgba(255, 255, 255, 0.92);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 28px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(10px);
+    }
+
+    .user-chip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      background: #e7f3ec;
+      color: var(--brand-dark);
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+
+    .content-shell {
+      width: min(1180px, calc(100% - 36px));
+      margin: 0 auto;
+      padding: 28px 0 44px;
+    }
+
+    .page-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+
+    .page-kicker {
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+
+    .page-title {
+      font-size: 28px;
+      font-weight: 800;
+      margin: 0;
+    }
+
+    .page-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      justify-content: flex-end;
+    }
+
+    .panel,
+    .metric-card,
+    .auth-panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      box-shadow: 0 12px 30px rgba(31, 41, 35, 0.06);
+    }
+
+    .panel {
+      padding: 18px;
+    }
+
+    .metric-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .metric-card {
+      padding: 16px;
+      min-height: 118px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      text-decoration: none;
+      color: inherit;
+    }
+
+    .metric-card:hover {
+      border-color: var(--brand);
+      color: inherit;
+      transform: translateY(-1px);
+    }
+
+    .metric-label {
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+
+    .metric-value {
+      font-size: 34px;
+      font-weight: 800;
+      line-height: 1;
+      margin-top: 12px;
+    }
+
+    .table {
+      --bs-table-striped-bg: #f8faf9;
+      margin-bottom: 0;
+    }
+
+    .table thead th {
+      color: #4b5563;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0;
+      background: #f1f4f2;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border-radius: 999px;
+      padding: 5px 9px;
+      font-size: 12px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+
+    .status-pending { background: #fff4d6; color: #7a4b00; }
+    .status-review { background: #e8f0ff; color: #174ea6; }
+    .status-approved { background: #e7f6ed; color: #176747; }
+    .status-fulfilled { background: #ece9ff; color: #4f3db8; }
+    .status-rejected { background: #fde8e7; color: #9f1c12; }
+    .status-deleted,
+    .status-muted { background: #eceff1; color: #56616a; }
+
+    .stock-low {
+      color: var(--danger);
+      font-weight: 800;
+    }
+
+    .btn {
+      border-radius: 8px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .btn-primary,
+    .btn-success {
+      background: var(--brand);
+      border-color: var(--brand);
+    }
+
+    .btn-primary:hover,
+    .btn-success:hover {
+      background: var(--brand-dark);
+      border-color: var(--brand-dark);
+    }
+
+    .filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .filter-pills a {
+      border: 1px solid var(--line);
+      background: #fff;
+      color: var(--ink);
+      padding: 8px 11px;
+      border-radius: 999px;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 13px;
+    }
+
+    .filter-pills a.active,
+    .filter-pills a:hover {
+      border-color: var(--brand);
+      color: var(--brand-dark);
+      background: #edf8f2;
+    }
+
+    .form-control,
+    .form-select,
+    input[type="text"],
+    input[type="email"],
+    input[type="password"],
+    input[type="number"],
+    input[type="date"],
+    textarea,
+    select {
+      border-radius: 8px;
+      border-color: #cfd7d2;
+    }
+
+    .form-control:focus,
+    .form-select:focus,
+    input:focus,
+    textarea:focus,
+    select:focus {
+      border-color: var(--brand);
+      box-shadow: 0 0 0 .2rem rgba(31, 138, 91, .14);
+    }
+
+    .alert-error {
+      --bs-alert-color: #842029;
+      --bs-alert-bg: #f8d7da;
+      --bs-alert-border-color: #f5c2c7;
+    }
+
+    .empty-state {
+      padding: 34px 18px;
+      text-align: center;
+      color: var(--muted);
+    }
+
+    .auth-wrap {
+      min-height: calc(100vh - 140px);
+      display: grid;
+      place-items: center;
+    }
+
+    .auth-panel {
+      width: min(440px, 100%);
+      padding: 26px;
+    }
+
+    @media (max-width: 980px) {
+      .app-shell {
+        display: block;
+      }
+
+      .app-sidebar {
+        position: static;
+        height: auto;
+      }
+
+      .app-nav {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .metric-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 640px) {
+      .topbar,
+      .page-header {
+        align-items: stretch;
+        flex-direction: column;
+      }
+
+      .content-shell {
+        width: min(100% - 24px, 1180px);
+        padding-top: 18px;
+      }
+
+      .metric-grid,
+      .app-nav {
+        grid-template-columns: 1fr;
+      }
+
+      .page-title {
+        font-size: 24px;
+      }
+    }
+  </style>
 </head>
 
-<body class="p-4">
-
-<nav class="navbar navbar-expand-lg navbar-light bg-light mb-4">
-  <div class="container-fluid">
-
-    <a class="navbar-brand" href="{% url 'requisition_list' %}">
-      GZU Requisition
+<body>
+<div class="app-shell">
+  <aside class="app-sidebar">
+    <a class="brand-lockup" href="{% if user.is_authenticated and user.is_staff or user.profile.role == 'head' %}{% url 'dashboard' %}{% elif user.is_authenticated %}{% url 'user_home' %}{% else %}{% url 'login' %}{% endif %}">
+      <span class="brand-mark">GZU</span>
+      <span>
+        <span class="brand-title">Requisitions</span>
+        <span class="brand-subtitle">Stock and approvals</span>
+      </span>
     </a>
 
-    <div class="d-flex align-items-center">
-
+    {% with url_name=request.resolver_match.url_name %}
+    <nav class="app-nav">
       {% if user.is_authenticated %}
+        <div class="nav-section-label">Workspace</div>
 
-        <span class="navbar-text me-3">
-          Logged in as: <strong>{{ user.username }}</strong>
-        </span>
-
-        {% if user.is_staff %}
-          <span class="badge bg-danger me-3">Admin</span>
-          <a class="btn btn-outline-danger btn-sm me-2"
-            href="{% url 'low_stock' %}">
-            Low Stock Alerts
+        {% if user.is_staff or user.profile.role == 'head' %}
+          <a href="{% url 'dashboard' %}" class="{% if url_name == 'dashboard' %}active{% endif %}">
+            <i data-lucide="layout-dashboard"></i><span>Dashboard</span>
           </a>
         {% else %}
-          <span class="badge bg-primary me-3">User</span>
+          <a href="{% url 'user_home' %}" class="{% if url_name == 'user_home' %}active{% endif %}">
+            <i data-lucide="home"></i><span>Home</span>
+          </a>
         {% endif %}
 
-        <!-- Logout button -->
-        <form method="post" action="{% url 'logout' %}" class="d-inline">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-outline-secondary btn-sm">
-            Logout
-          </button>
-        </form>
-
-      {% else %}
-
-        <a class="btn btn-outline-primary btn-sm" href="{% url 'login' %}">
-          Login
+        <a href="{% url 'requisition_list' %}" class="{% if url_name == 'requisition_list' or url_name == 'user_requisition_list' %}active{% endif %}">
+          <i data-lucide="clipboard-list"></i><span>Requisitions</span>
         </a>
 
+        <a href="{% url 'requisition_create' %}" class="{% if url_name == 'requisition_create' %}active{% endif %}">
+          <i data-lucide="plus-circle"></i><span>New Requisition</span>
+        </a>
+
+        {% if user.is_staff or user.profile.role == 'head' %}
+          <div class="nav-section-label">Operations</div>
+
+          <a href="{% url 'hod_view_stock' %}" class="{% if url_name == 'hod_view_stock' %}active{% endif %}">
+            <i data-lucide="boxes"></i><span>Stock</span>
+          </a>
+
+          <a href="{% url 'low_stock' %}" class="{% if url_name == 'low_stock' %}active{% endif %}">
+            <i data-lucide="triangle-alert"></i><span>Low Stock</span>
+          </a>
+
+          <a href="{% url 'trends' %}" class="{% if url_name == 'trends' %}active{% endif %}">
+            <i data-lucide="chart-no-axes-combined"></i><span>Trends</span>
+          </a>
+        {% endif %}
+
+        {% if user.is_staff and user.profile.role != 'head' %}
+          <div class="nav-section-label">Admin</div>
+          <a href="{% url 'user_list' %}" class="{% if url_name == 'user_list' %}active{% endif %}">
+            <i data-lucide="users"></i><span>Users</span>
+          </a>
+        {% endif %}
+
+        {% if user.profile.role == 'head' %}
+          <div class="nav-section-label">Department</div>
+          <a href="{% url 'manage_department_users' %}" class="{% if url_name == 'manage_department_users' %}active{% endif %}">
+            <i data-lucide="user-cog"></i><span>Department Users</span>
+          </a>
+        {% endif %}
+
+        <div class="nav-section-label">Session</div>
+        <form method="post" action="{% url 'logout' %}">
+          {% csrf_token %}
+          <button type="submit" class="logout-link">
+            <i data-lucide="log-out"></i><span>Logout</span>
+          </button>
+        </form>
+      {% else %}
+        <a href="{% url 'login' %}" class="{% if url_name == 'login' %}active{% endif %}">
+          <i data-lucide="log-in"></i><span>Login</span>
+        </a>
+      {% endif %}
+    </nav>
+    {% endwith %}
+  </aside>
+
+  <main class="app-main">
+    <header class="topbar">
+      <div>
+        <div class="fw-bold">Great Zimbabwe University</div>
+        <div class="text-muted small">Internal requisition management</div>
+      </div>
+
+      {% if user.is_authenticated %}
+        <div class="user-chip">
+          <span class="avatar">{{ user.username|first }}</span>
+          <span class="text-end">
+            <span class="d-block fw-bold">{{ user.get_full_name|default:user.username }}</span>
+            <span class="d-block small text-muted">
+              {% if user.profile.department %}{{ user.profile.department.name }}{% else %}No department{% endif %}
+              {% if user.is_staff and user.profile.role != 'head' %} / Admin{% elif user.profile.role %} / {{ user.profile.get_role_display }}{% endif %}
+            </span>
+          </span>
+        </div>
+      {% else %}
+        <a class="btn btn-outline-success" href="{% url 'login' %}">
+          <i data-lucide="log-in"></i><span>Login</span>
+        </a>
+      {% endif %}
+    </header>
+
+    <div class="content-shell">
+      {% if messages %}
+        <div class="mb-3">
+          {% for message in messages %}
+            <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show" role="alert">
+              {{ message }}
+              <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+          {% endfor %}
+        </div>
       {% endif %}
 
+      {% block content %}{% endblock %}
     </div>
-
-  </div>
-</nav>
-
-
-<div class="container">
-
-  <!-- Notification Messages -->
-  {% if messages %}
-    {% for message in messages %}
-      <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
-        {{ message }}
-        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-      </div>
-    {% endfor %}
-  {% endif %}
-
-  {% block content %}{% endblock %}
-
+  </main>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-
+<script>
+  if (window.lucide) {
+    window.lucide.createIcons();
+  }
+</script>
 </body>
 </html>

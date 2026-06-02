@@ -6,11 +6,11 @@
   <h4>Items</h4>
   {{ formset.management_form }}
   <table class="table">
-    <thead><tr><th>Item</th><th>Qty</th><th>Delete</th></tr></thead>
+    <thead><tr><th>Item</th><th>Qty</th></tr></thead>
     <tbody>
       {% for f in formset %}
         <tr>
-          <td>{{ f.item }}</td><td>{{ f.quantity }}</td><td>{{ f.DELETE }}</td>
+          <td>{{ f.item }}</td><td>{{ f.quantity }}</td>
         </tr>
       {% endfor %}
     </tbody>

@@ -1,44 +1,52 @@
 {% extends 'requisitions/base.html' %}
 
+{% block title %}Add Stock | GZU Requisitions{% endblock %}
+
 {% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-kicker">Inventory</div>
+    <h1 class="page-title">Add Stock</h1>
+  </div>
+  <div class="page-actions">
+    <a href="{% url 'hod_view_stock' %}" class="btn btn-outline-secondary">
+      <i data-lucide="arrow-left"></i><span>Back</span>
+    </a>
+  </div>
+</div>
 
-<div class="container mt-4">
+<div class="panel" style="max-width: 680px;">
+  <form method="post">
+    {% csrf_token %}
 
-  <!-- FORM -->
-  <div class="card p-4 shadow mb-4">
-    <h3>Add New Stock</h3>
-
-    <form method="post">
-      {% csrf_token %}
-      
-      <div class="mb-3">
+    <div class="row g-3">
+      <div class="col-md-8">
         <label class="form-label">Item Name</label>
         {{ form.name }}
       </div>
-
-      <div class="mb-3">
+      <div class="col-md-4">
         <label class="form-label">SKU</label>
         {{ form.sku }}
       </div>
-
-      <div class="mb-3">
+      <div class="col-md-6">
         <label class="form-label">Stock Quantity</label>
         {{ form.stock }}
       </div>
-
-      <div class="mb-3">
+      <div class="col-md-6">
         <label class="form-label">Reorder Level</label>
         {{ form.reorder_level }}
       </div>
+    </div>
 
-      <button type="submit" class="btn btn-success">
-        Add Stock
+    {% if form.errors %}
+      <div class="alert alert-danger mt-3">{{ form.errors }}</div>
+    {% endif %}
+
+    <div class="mt-4">
+      <button type="submit" class="btn btn-primary">
+        <i data-lucide="save"></i><span>Save Stock</span>
       </button>
-    </form>
-  </div>
-
+    </div>
+  </form>
 </div>
-
 {% endblock %}
-
- 

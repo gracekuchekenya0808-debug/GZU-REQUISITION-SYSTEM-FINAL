@@ -1,57 +1,112 @@
 {% extends 'requisitions/base.html' %}
 
-{% block content %}
+{% block title %}New Requisition | GZU Requisitions{% endblock %}
 
-<h2 class="mb-4">Create Requisition</h2>
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-kicker">Workflow</div>
+    <h1 class="page-title">New Requisition</h1>
+  </div>
+  <div class="page-actions">
+    <a href="{% url 'requisition_list' %}" class="btn btn-outline-secondary">
+      <i data-lucide="arrow-left"></i><span>Back</span>
+    </a>
+  </div>
+</div>
 
 <form method="post">
-    {% csrf_token %}
+  {% csrf_token %}
 
-    <!-- AUTO USER -->
-    <div class="mb-3">
-        <label><strong>Requester:</strong></label>
-        <input type="text" class="form-control" value="{{ user.username }}" readonly>
-    </div>
+  <div class="row g-3">
+    <div class="col-lg-4">
+      <div class="panel">
+        <h2 class="h5 mb-3">Requester</h2>
 
-    <!-- AUTO DEPARTMENT -->
-    <div class="mb-3">
-        <label><strong>Department:</strong></label>
-        <input type="text" class="form-control" value="{{ user.profile.department }}" readonly>
-    </div>
-
-    <!-- MAIN FORM (date + notes) -->
-    <div class="card p-3 mb-4 shadow-sm">
-        {{ form.as_p }}
-    </div>
-
-    <!-- ITEMS -->
-    <h4>Items</h4>
-
-    {{ formset.management_form }}
-
-    {% for item_form in formset %}
-        <div class="card p-3 mb-3 shadow-sm">
-            <div class="row">
-
-                <div class="col-md-6">
-                    <label>{{ item_form.item.label }}</label>
-                    {{ item_form.item }}
-                </div>
-
-                <div class="col-md-6">
-                    <label>{{ item_form.quantity.label }}</label>
-                    {{ item_form.quantity }}
-                </div>
-
-            </div>
+        <div class="mb-3">
+          <label class="form-label">Name</label>
+          <input type="text" class="form-control" value="{{ user.get_full_name|default:user.username }}" readonly>
         </div>
-    {% endfor %}
 
-    <!-- SUBMIT -->
-    <button type="submit" class="btn btn-success">
-        Submit Requisition
-    </button>
+        <div class="mb-3">
+          <label class="form-label">Department</label>
+          <input type="text" class="form-control" value="{{ user.profile.department }}" readonly>
+        </div>
 
+        <div class="mb-3">
+          <label class="form-label">Weekly Request Limit</label>
+          <div class="alert {% if requests_remaining > 0 %}alert-info{% else %}alert-warning{% endif %} mb-0">
+            <div class="mb-1"><strong>{{ requests_remaining }} of 3</strong> requests remaining this week</div>
+            <small>Requests per week: <strong>{{ weekly_count }}/3</strong></small>
+            {% if requests_remaining == 0 %}
+              <div class="mt-2 text-muted">You have reached your weekly limit. Please try again next week.</div>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <label for="{{ form.request_date.id_for_label }}" class="form-label">Request Date</label>
+          {{ form.request_date }}
+          {% if form.request_date.errors %}<div class="text-danger small mt-1">{{ form.request_date.errors }}</div>{% endif %}
+        </div>
+
+        <div class="mb-0">
+          <label for="{{ form.notes.id_for_label }}" class="form-label">Notes</label>
+          {{ form.notes }}
+          {% if form.notes.errors %}<div class="text-danger small mt-1">{{ form.notes.errors }}</div>{% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-8">
+      <div class="panel">
+        <div class="d-flex align-items-center justify-content-between gap-3 mb-3">
+          <div>
+            <h2 class="h5 mb-1">Items</h2>
+            <div class="text-muted small">Submit one stock item per requisition.</div>
+          </div>
+          <button type="submit" class="btn btn-primary" {% if requests_remaining == 0 %}disabled{% endif %}>
+            <i data-lucide="send"></i><span>Submit</span>
+          </button>
+        </div>
+
+        {% if form.non_field_errors %}
+          <div class="alert alert-danger">{{ form.non_field_errors }}</div>
+        {% endif %}
+
+        {% if formset.non_form_errors %}
+          <div class="alert alert-danger">{{ formset.non_form_errors }}</div>
+        {% endif %}
+
+        {{ formset.management_form }}
+
+        <div class="table-responsive">
+          <table class="table align-middle">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th style="width: 180px;">Quantity</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for item_form in formset %}
+                <tr>
+                  <td>
+                    {% for hidden in item_form.hidden_fields %}{{ hidden }}{% endfor %}
+                    {{ item_form.item }}
+                    {% if item_form.item.errors %}<div class="text-danger small mt-1">{{ item_form.item.errors }}</div>{% endif %}
+                  </td>
+                  <td>
+                    {{ item_form.quantity }}
+                    {% if item_form.quantity.errors %}<div class="text-danger small mt-1">{{ item_form.quantity.errors }}</div>{% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
 </form>
-
 {% endblock %}

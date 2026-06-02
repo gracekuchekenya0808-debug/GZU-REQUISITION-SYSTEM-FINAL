@@ -11,7 +11,12 @@ class RequisitionForm(forms.ModelForm):
         fields = ['request_date', 'notes']
 
         widgets = {
-            'request_date': forms.DateInput(attrs={'type': 'date'}),
+            'request_date': forms.DateInput(attrs={'type': 'date', 'class': 'form-control'}),
+            'notes': forms.Textarea(attrs={
+                'class': 'form-control',
+                'rows': 4,
+                'placeholder': 'Add a short reason or delivery note for this requisition',
+            }),
         }
 
 
@@ -29,13 +34,23 @@ class RequisitionItemForm(forms.ModelForm):
         # Make dropdown nicer
         self.fields['item'].label = "Select Item"
         self.fields['quantity'].label = "Quantity"
+        self.fields['item'].widget.attrs.update({'class': 'form-select'})
+        self.fields['quantity'].widget.attrs.update({
+            'class': 'form-control',
+            'min': 1,
+            'placeholder': '0',
+        })
 
 
 RequisitionItemFormSet = modelformset_factory(
     RequisitionItem,
     form=RequisitionItemForm,
     extra=1,
-    can_delete=True,
+    max_num=1,
+    validate_max=True,
+    can_delete=False,
+    min_num=1,
+    validate_min=True,
 )
 
 
@@ -92,4 +107,10 @@ class UserProfileForm(forms.ModelForm):
 class StockForm(forms.ModelForm):
     class Meta:
         model = Item
-        fields = ['name', 'stock', 'sku', 'reorder_level']        
+        fields = ['name', 'stock', 'sku', 'reorder_level']
+        widgets = {
+            'name': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Item name'}),
+            'sku': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Optional SKU'}),
+            'stock': forms.NumberInput(attrs={'class': 'form-control', 'min': 0}),
+            'reorder_level': forms.NumberInput(attrs={'class': 'form-control', 'min': 0}),
+        }

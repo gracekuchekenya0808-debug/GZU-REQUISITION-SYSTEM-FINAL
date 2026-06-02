@@ -26,6 +26,6 @@ urlpatterns = [
     # Your app
     path('requisitions/', include('requisitions.urls')),
 
-    # Home → go to requisitions
+    # Home -> go to requisitions
     path('', include('requisitions.urls')),
 ]

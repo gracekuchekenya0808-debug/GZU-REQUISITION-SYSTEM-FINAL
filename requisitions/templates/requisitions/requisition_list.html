@@ -1,84 +1,86 @@
 {% extends 'requisitions/base.html' %}
+
+{% block title %}Requisitions | GZU Requisitions{% endblock %}
+
 {% block content %}
-
-<h2>
-  {% if request.user.is_staff %}
-    All Requisitions
-  {% else %}
-    Your Requisitions
-  {% endif %}
-</h2>
-
-{% if not request.user.is_staff %}
-  <div class="d-flex gap-2 mb-3">
-
-    <a href="{% url 'requisition_create' %}" class="btn btn-primary">
-        Create Requisition
-    </a>
-
-    <a href="{% url 'requisition_list' %}" class="btn btn-secondary">
-        View My Requisitions
-    </a>
-
-</div>
-{% endif %}
-
-<table class="table table-striped table-bordered">
-  <thead>
-    <tr>
-      <th>ID</th>
-
-      {% if request.user.is_staff %}
-      <th>Requester</th>
-      <th>Department</th>
+<div class="page-header">
+  <div>
+    <div class="page-kicker">Workflow</div>
+    <h1 class="page-title">
+      {% if request.user.is_staff and request.user.profile.role != 'head' %}
+        All Requisitions
+      {% elif request.user.profile.role == 'head' %}
+        Department Requisitions
+      {% else %}
+        My Requisitions
       {% endif %}
+    </h1>
+  </div>
 
-      <th>Created</th>
-      <th>Status</th>
-      <th>Actions</th>
-    </tr>
-  </thead>
+  <div class="page-actions">
+    <a href="{% url 'requisition_create' %}" class="btn btn-primary">
+      <i data-lucide="plus"></i><span>New Requisition</span>
+    </a>
+  </div>
+</div>
 
-  <tbody>
-    {% for r in requisitions %}
-      <tr {% if r.status == "deleted" %}class="table-danger"{% endif %}>
-        <td>{{ r.id }}</td>
+<div class="filter-pills">
+  {% for key, label in status_tabs %}
+    <a href="{% if key %}{% url 'requisition_list' %}?status={{ key }}{% else %}{% url 'requisition_list' %}{% endif %}"
+       class="{% if current_status == key or not current_status and not key %}active{% endif %}">
+      {{ label }}
+    </a>
+  {% endfor %}
+</div>
 
-        {% if request.user.is_staff %}
-        <td>{{ r.requester.username }}</td>
-        <td>{{ r.department.name }}</td>
-        {% endif %}
-
-        <td>{{ r.created|date:"Y-m-d H:i" }}</td>
-
-        <td>
-          {% if r.status == "approved" %}
-            <span class="badge bg-success">Approved</span>
-          {% elif r.status == "rejected" %}
-            <span class="badge bg-danger">Rejected</span>
-          {% elif r.status == "submitted" %}
-            <span class="badge bg-warning">Pending</span>
-          {% elif r.status == "deleted" %}
-            <span class="badge bg-danger">Deleted by {{ r.deleted_by.username }}</span>
-          {% else %}
-            <span class="badge bg-secondary">{{ r.status }}</span>
+<div class="panel">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle">
+      <thead>
+        <tr>
+          <th>ID</th>
+          {% if request.user.is_staff or request.user.profile.role == 'head' %}
+            <th>Requester</th>
+            <th>Department</th>
           {% endif %}
-        </td>
+          <th>Created</th>
+          <th>Status</th>
+          <th class="text-end">Actions</th>
+        </tr>
+      </thead>
 
-        <td>
-          <a class="btn btn-sm btn-outline-secondary"
-             href="{% url 'requisition_detail' r.id %}">
-             View
-          </a>
-        </td>
-      </tr>
+      <tbody>
+        {% for r in requisitions %}
+          <tr>
+            <td>#{{ r.id }}</td>
 
-    {% empty %}
-      <tr>
-        <td colspan="{% if request.user.is_staff %}6{% else %}4{% endif %}">No requisitions</td>
-      </tr>
-    {% endfor %}
-  </tbody>
-</table>
+            {% if request.user.is_staff or request.user.profile.role == 'head' %}
+              <td>{{ r.requester.get_full_name|default:r.requester.username }}</td>
+              <td>{% if r.department %}{{ r.department.name }}{% else %}<span class="text-muted">None</span>{% endif %}</td>
+            {% endif %}
 
+            <td>{{ r.created|date:"M d, Y H:i" }}</td>
+
+            <td>
+              <span class="status-badge {{ r.status_badge_class }}">{{ r.status_label }}</span>
+            </td>
+
+            <td class="text-end">
+              <a class="btn btn-sm btn-outline-secondary" href="{% url 'requisition_detail' r.id %}">
+                <i data-lucide="eye"></i><span>View</span>
+              </a>
+            </td>
+          </tr>
+
+        {% empty %}
+          <tr>
+            <td colspan="{% if request.user.is_staff or request.user.profile.role == 'head' %}6{% else %}4{% endif %}">
+              <div class="empty-state">No requisitions found for this view.</div>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
 {% endblock %}

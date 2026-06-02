@@ -1,29 +1,43 @@
 {% extends "requisitions/base.html" %}
 
+{% block title %}Login | GZU Requisitions{% endblock %}
+
 {% block content %}
+<div class="auth-wrap">
+  <div class="auth-panel">
+    <div class="mb-4">
+      
+      <h1 class="h3 fw-bold mb-1">Login</h1>
+      
+    </div>
 
-<div class="container" style="max-width:400px">
+    <form method="post">
+      {% csrf_token %}
 
-<h3 class="mb-3">Login</h3>
+      {% if form.non_field_errors %}
+        <div class="alert alert-danger">{{ form.non_field_errors }}</div>
+      {% endif %}
 
-<form method="post">
-    {% csrf_token %}
-    {{ form.as_p }}
+      <div class="mb-3">
+        <label for="{{ form.username.id_for_label }}" class="form-label">Username</label>
+        {{ form.username }}
+        {% if form.username.errors %}<div class="text-danger small mt-1">{{ form.username.errors }}</div>{% endif %}
+      </div>
 
-    <button type="submit" class="btn btn-primary w-100 mb-2">
-        Login
-    </button>
-</form>
+      <div class="mb-3">
+        <label for="{{ form.password.id_for_label }}" class="form-label">Password</label>
+        {{ form.password }}
+        {% if form.password.errors %}<div class="text-danger small mt-1">{{ form.password.errors }}</div>{% endif %}
+      </div>
 
-<!-- Forgot Password Link -->
-<div class="text-center mt-3">
-    <p>
-        <a href="{% url 'password_reset' %}" class="text-decoration-none">
-            Forgot Password?
-        </a>
-    </p>
+      <button type="submit" class="btn btn-primary w-100 mb-3">
+        <i data-lucide="log-in"></i><span>Login</span>
+      </button>
+    </form>
+
+    <div class="text-center">
+      <a href="{% url 'password_reset' %}" class="text-decoration-none">Forgot password?</a>
+    </div>
+  </div>
 </div>
-
-</div>
-
 {% endblock %}

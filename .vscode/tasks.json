@@ -4,7 +4,14 @@
 		{
 			"label": "Run Django Server",
 			"type": "shell",
-			"command": "python manage.py runserver"
+			"command": ".\\venv\\Scripts\\python.exe manage.py runserver 127.0.0.1:8001",
+			"problemMatcher": []
+		},
+		{
+			"label": "Django Check",
+			"type": "shell",
+			"command": ".\\venv\\Scripts\\python.exe manage.py check",
+			"problemMatcher": []
 		}
 	]
 }

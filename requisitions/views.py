@@ -1,9 +1,10 @@
 from statsmodels.tsa.arima.model import ARIMA
 import pandas as pd
-from .models import Requisition, RequisitionItem, Item, Profile, Notification, Approval, Fulfillment, Department
+from .models import Requisition, RequisitionItem, Item, Profile, Notification, Approval, Fulfillment
 from django.core.mail import send_mail
 from django.conf import settings
 from django.contrib import messages
+from django.db import transaction
 from django.db.models import Count, F, Sum
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
@@ -13,21 +14,59 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from django.views.decorators.cache import never_cache
+from datetime import timedelta
 import csv
 from io import BytesIO
 from .forms import RequisitionForm, RequisitionItemFormSet, StockForm
-from .analytics import train_arima_model
-import matplotlib
-import matplotlib.pyplot as plt
+from .analytics import prepare_monthly_series, train_arima_model
 
 try:
-    
-    matplotlib.use('Agg')  # Use non-GUI backend for server-side chart generation
-    
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
 except ImportError:
     matplotlib = None
     plt = None
+def send_requisition_email(subject, message, recipients):
+    """
+    Helper function to send emails safely.
+    """
+    if not recipients:
+        return
 
+    try:
+        send_mail(
+            subject=subject,
+            message=message,
+            from_email=settings.EMAIL_HOST_USER,
+            recipient_list=recipients,
+            fail_silently=False,
+        )
+    except Exception as e:
+        print(f"Email sending failed: {e}")
+
+
+def send_request_status_email(req, status_label, extra_details=None):
+    """Send a status update email to the requisition requester."""
+    if not req.requester or not req.requester.email:
+        return
+
+    subject = f"Requisition #{req.id} status update: {status_label}"
+    message = (
+        f"Hello {req.requester.get_full_name() or req.requester.username},\n\n"
+        f"Your requisition #{req.id} is now: {status_label}.\n\n"
+        f"Department: {req.department}\n"
+        f"Requested on: {req.request_date}\n"
+    )
+    if extra_details:
+        message += f"{extra_details}\n\n"
+
+    message += (
+        "You can log in to the system to view the full requisition details.\n\n"
+        "Thank you."
+    )
+
+    send_requisition_email(subject, message, [req.requester.email])
 
 def is_admin_or_head(user):
     return is_effective_admin(user) or is_hod(user)
@@ -43,6 +82,31 @@ def is_effective_admin(user):
     return user.is_staff and not is_hod(user)
 
 
+def admin_can_view_requisition(req):
+    # Admins may only see requisitions once the HOD has acted on them.
+    return req.status != 'pending_hod'
+
+
+def get_weekly_request_count(user):
+    """Count non-deleted requisitions created by user in the last 7 days."""
+    seven_days_ago = timezone.now() - timedelta(days=7)
+    return Requisition.objects.filter(
+        requester=user,
+        created__gte=seven_days_ago
+    ).exclude(status='deleted').count()
+
+
+def restore_requisition_stock(req):
+    if not req.stock_deducted:
+        return
+
+    for req_item in req.items.select_related('item'):
+        item = req_item.item
+        item.stock += req_item.quantity
+        item.save(update_fields=['stock'])
+
+    req.stock_deducted = False
+
 
 @login_required
 def requisition_create(request):
@@ -57,55 +121,77 @@ def requisition_create(request):
         formset = RequisitionItemFormSet(request.POST)
 
         if form.is_valid() and formset.is_valid():
-            requisition = form.save(commit=False)
-
-            # Assign logged-in user and department
-            requisition.requester = request.user
-            requisition.department = request.user.profile.department
-            requisition.status = 'submitted'
-            requisition.save()
-
-            # Track if any item exceeds stock
-            stock_error = False
-
-            for item_form in formset:
-                item_instance = item_form.save(commit=False)
-                item_instance.requisition = requisition
-
-                actual_item = item_instance.item  # The real Item object
-
-                # Check stock
-                if item_instance.quantity > actual_item.stock:
-                    messages.error(
-                        request,
-                        f"Not enough stock for {actual_item.name}. "
-                        f"Available: {actual_item.stock}, Requested: {item_instance.quantity}"
-                    )
-                    stock_error = True
-                    continue  # Skip saving this item
-
-                # Reduce stock
-                actual_item.stock -= item_instance.quantity
-                actual_item.save()
-
-                # Save the requisition item
-                item_instance.save()
-
-            if stock_error:
-                # Delete the requisition if any item failed
-                requisition.delete()
+            # CHECK WEEKLY REQUEST LIMIT (3 per week)
+            weekly_count = get_weekly_request_count(request.user)
+            if weekly_count >= 3:
+                messages.error(
+                    request,
+                    f"You have reached the maximum of 3 requisition requests per week. "
+                    f"You currently have {weekly_count} active requests. Please try again next week."
+                )
                 return redirect('requisition_create')
 
+            requested_by_item = {}
+
+            for item_form in formset:
+                if not item_form.cleaned_data or item_form.cleaned_data.get('DELETE'):
+                    continue
+
+                item = item_form.cleaned_data['item']
+                quantity = item_form.cleaned_data['quantity']
+                requested_by_item[item.id] = requested_by_item.get(item.id, 0) + quantity
+
+            if not requested_by_item:
+                messages.error(request, "Add at least one item before submitting the requisition.")
+                return redirect('requisition_create')
+
+            for item_id, requested_quantity in requested_by_item.items():
+                item = Item.objects.get(id=item_id)
+                if requested_quantity > item.stock:
+                    messages.error(
+                        request,
+                        f"Not enough stock for {item.name}. Available: {item.stock}, requested: {requested_quantity}."
+                    )
+                    return redirect('requisition_create')
+
+            with transaction.atomic():
+                requisition = form.save(commit=False)
+                requisition.requester = request.user
+                requisition.department = request.user.profile.department
+                requisition.status = 'pending_hod'
+                requisition.save()
+
+                for item_form in formset:
+                    if not item_form.cleaned_data or item_form.cleaned_data.get('DELETE'):
+                        continue
+
+                    item_instance = item_form.save(commit=False)
+                    item_instance.requisition = requisition
+                    item_instance.save()
+            
+            send_request_status_email(
+                requisition,
+                requisition.get_status_display(),
+                extra_details="Your requisition has been submitted successfully and is pending HOD approval."
+            )
+
             messages.success(request, "Requisition created successfully!")
+            
             return redirect('requisition_list')
 
     else:
         form = RequisitionForm()
         formset = RequisitionItemFormSet(queryset=RequisitionItem.objects.none())
 
+    # Display current weekly request count
+    weekly_count = get_weekly_request_count(request.user)
+    requests_remaining = max(0, 3 - weekly_count)
+
     return render(request, 'requisitions/requisition_form.html', {
         'form': form,
-        'formset': formset
+        'formset': formset,
+        'weekly_count': weekly_count,
+        'requests_remaining': requests_remaining,
     })
 
 
@@ -123,12 +209,30 @@ def requisition_detail(request, pk):
     if not (
         (profile and profile.role == 'head' and profile.department == req.department) or
         user == req.requester or
-        is_effective_admin(user)
+        (is_effective_admin(user) and admin_can_view_requisition(req))
     ):
         messages.error(request, "You do not have permission to view this requisition.")
         return redirect('requisition_list')
 
-    return render(request,'requisitions/requisition_detail.html', {'req': req})
+    context = {
+        'req': req,
+        'can_hod_process': bool(profile and profile.role == 'head' and profile.department == req.department and req.status == 'pending_hod'),
+        'can_admin_process': bool(is_effective_admin(user) and req.status == 'hod_approved'),
+        'can_fulfill': bool(
+            req.status == 'admin_approved' and (
+                is_effective_admin(user) or
+                (profile and profile.role == 'head' and profile.department == req.department)
+            )
+        ),
+        'can_delete': bool(
+            req.can_be_deleted and (
+                is_effective_admin(user) or
+                (profile and profile.role == 'head' and profile.department == req.department)
+            )
+        ),
+    }
+
+    return render(request,'requisitions/requisition_detail.html', context)
 # Removed duplicate dashboard function above
 
 
@@ -138,148 +242,233 @@ def requisition_approve(request, pk):
 
     req = get_object_or_404(Requisition, pk=pk)
 
-    # Permission: Only HOD of SAME department OR Admin (check HOD first)
     profile = getattr(request.user, 'profile', None)
+
+    # Permission Check
     if not (
-        (profile and profile.role == 'head' and profile.department == req.department) or
-        is_effective_admin(request.user)
+        (profile and profile.role == 'head' and profile.department == req.department)
+        or is_effective_admin(request.user)
     ):
-        messages.error(request, "You are not allowed to approve this requisition.")
+        messages.error(request, "You are not allowed to process this requisition.")
         return redirect('requisition_list')
 
-    # Prevent re-approval
-    if req.status in ['approved', 'rejected']:
-        messages.warning(request, "This requisition has already been processed.")
-        return redirect('requisition_detail', pk=pk)
-
     action = request.POST.get('action')
+
     comment = request.POST.get('comment', '')
 
-    # ----------------------
-    # APPROVE
-    # ----------------------
-    if action == 'approve':
-        low_stock_items = []  # track items that go low
+    # =====================================
+    # HOD APPROVAL STAGE
+    # =====================================
 
-        # Loop through all items in requisition
-        for req_item in req.items.all():
-            item = req_item.item
+    if profile and profile.role == 'head':
 
-            # Prevent approving if stock is not enough
-            if req_item.quantity > item.stock:
-                messages.error(
-                    request,
-                    f"Not enough stock for {item.name}. Available: {item.stock}"
+        # Prevent double processing
+        if req.status != 'pending_hod':
+            messages.warning(request, "This requisition was already processed.")
+            return redirect('requisition_detail', pk=pk)
+
+        # ---------------------
+        # HOD APPROVES
+        # ---------------------
+        if action == 'approve':
+
+                req.status = 'hod_approved'
+
+                req.hod_approved_by = request.user
+
+                req.hod_approval_date = timezone.now()
+
+                req.save()
+
+                Approval.objects.update_or_create(
+                    requisition=req,
+                    defaults={
+                        'approver': request.user,
+                        'approved': True,
+                        'comment': comment
+                    }
                 )
-                return redirect('requisition_detail', pk=req.id)
 
-            # Deduct stock
-            item.stock -= req_item.quantity
-            item.save()
+                send_request_status_email(
+                    req,
+                    req.get_status_display(),
+                    extra_details="Your requisition has been approved by the HOD and is awaiting admin approval."
+                )
 
-            # Check if stock is low
-            if item.stock <= item.reorder_level:
-                low_stock_items.append(item)
+                messages.success(
+                    request,
+                    "Requisition approved and sent to admin."
+                )
+        # HOD REJECTS
+        # ---------------------
+        elif action == 'reject':
 
-        # NOW approve (after stock update)
-        req.status = 'approved'
-        req.save()
+            with transaction.atomic():
+                restore_requisition_stock(req)
+                req.status = 'hod_rejected'
 
-        Approval.objects.update_or_create(
-            requisition=req,
-            defaults={
-                'approver': request.user,
-                'approved': True,
-                'comment': comment
-            }
-        )
+                req.hod_approved_by = request.user
 
-        messages.success(request, "Requisition approved and stock updated successfully.")
+                req.hod_approval_date = timezone.now()
 
-        # Notify HOD(s) if stock is low
-        for item in low_stock_items:
-            hods = Profile.objects.filter(
-                role='head',
-                department=req.department
+                req.save()
+
+            Approval.objects.update_or_create(
+                requisition=req,
+                defaults={
+                    'approver': request.user,
+                    'approved': False,
+                    'comment': comment
+                }
             )
 
-            for hod in hods:
-                Notification.objects.create(
-                    user=hod.user,
-                    message=f"Low stock alert: {item.name} has only {item.stock} left."
-                )
+            send_request_status_email(
+                req,
+                req.get_status_display(),
+                extra_details="Your requisition has been rejected by the HOD. Please contact your department head for more information."
+            )
 
-        subject = f"Requisition #{req.id} Approved"
-        message = f"""
-Hello {req.requester.username},
+            messages.success(request, "Requisition rejected by HOD.")
 
-Your requisition #{req.id} has been APPROVED.
+        else:
+            messages.error(request, "Invalid action.")
 
-Stock has been updated.
-
-Department: {req.department}
-Approved by: {request.user.username}
-
-Comment:
-{comment}
-
-GZU AI Requisition System
-"""
-        # Send email notification
-        send_mail(
-            subject,
-            message,
-            settings.DEFAULT_FROM_EMAIL,
-            [req.requester.email],
-            fail_silently=True,
-        )
-
-    # ----------------------
-    # REJECT
-    # ----------------------
-    elif action == 'reject':
-        req.status = 'rejected'
-        req.save()
-
-        Approval.objects.update_or_create(
-            requisition=req,
-            defaults={
-                'approver': request.user,
-                'approved': False,
-                'comment': comment
-            }
-        )
-
-        messages.success(request, "Requisition rejected.")
-
-        subject = f"Requisition #{req.id} Rejected"
-        message = f"""
-Hello {req.requester.username},
-
-Your requisition #{req.id} has been REJECTED.
-
-Department: {req.department}
-Rejected by: {request.user.username}
-
-Comment:
-{comment}
-
-GZU AI Requisition System
-"""
-        # Send email notification
-        send_mail(
-            subject,
-            message,
-            settings.DEFAULT_FROM_EMAIL,
-            [req.requester.email],
-            fail_silently=True,
-        )
-
-    else:
-        messages.error(request, "Invalid action.")
         return redirect('requisition_detail', pk=pk)
 
-    return redirect('requisition_detail', pk=pk)
+    # =====================================
+    # ADMIN APPROVAL STAGE
+    # =====================================
+
+    elif is_effective_admin(request.user):
+
+        # Admin only handles HOD approved requisitions
+        if req.status != 'hod_approved':
+            messages.warning(
+                request,
+                "Only HOD approved requisitions can be processed by admin."
+            )
+            return redirect('requisition_detail', pk=pk)
+
+        # ---------------------
+        # ADMIN APPROVES
+        # ---------------------
+        if action == 'approve':
+
+            low_stock_items = []
+            req_items = list(req.items.select_related('item'))
+
+            if not req.stock_deducted:
+                for req_item in req_items:
+
+                    item = req_item.item
+
+                    # Check stock
+                    if req_item.quantity > item.stock:
+
+                        messages.error(
+                            request,
+                            f"Not enough stock for {item.name}. "
+                            f"Available: {item.stock}"
+                        )
+
+                        return redirect('requisition_detail', pk=req.id)
+
+            with transaction.atomic():
+                if not req.stock_deducted:
+                    for req_item in req_items:
+                        item = req_item.item
+
+                        # Deduct stock
+                        item.stock -= req_item.quantity
+
+                        item.save()
+
+                        # Check low stock
+                        if item.stock <= item.reorder_level:
+                            low_stock_items.append(item)
+
+                req.status = 'admin_approved'
+                req.stock_deducted = True
+
+                req.admin_approved_by = request.user
+
+                req.admin_approval_date = timezone.now()
+
+                req.save()
+
+            Approval.objects.update_or_create(
+                requisition=req,
+                defaults={
+                    'approver': request.user,
+                    'approved': True,
+                    'comment': comment
+                }
+            )
+
+            send_request_status_email(
+                req,
+                req.get_status_display(),
+                extra_details="Your requisition has been approved by admin."
+            )
+
+            messages.success(
+                request,
+                "Requisition fully approved by admin."
+            )
+
+            for item in low_stock_items:
+
+                hods = Profile.objects.filter(
+                    role='head',
+                    department=req.department
+                )
+
+                for hod in hods:
+
+                    Notification.objects.create(
+                        user=hod.user,
+                        message=f"Low stock alert: {item.name} has only {item.stock} left."
+                    )
+
+        # ---------------------
+        # ADMIN REJECTS
+        # ---------------------
+        elif action == 'reject':
+
+            with transaction.atomic():
+                restore_requisition_stock(req)
+                req.status = 'admin_rejected'
+
+                req.admin_approved_by = request.user
+
+                req.admin_approval_date = timezone.now()
+
+                req.save()
+
+            Approval.objects.update_or_create(
+                requisition=req,
+                defaults={
+                    'approver': request.user,
+                    'approved': False,
+                    'comment': comment
+                }
+            )
+
+            send_request_status_email(
+                req,
+                req.get_status_display(),
+                extra_details="Your requisition has been rejected by admin. Please contact an administrator for more information."
+            )
+
+            messages.success(
+                request,
+                "Requisition rejected by admin."
+            )
+
+        else:
+            messages.error(request, "Invalid action.")
+
+        return redirect('requisition_detail', pk=pk)
 
 @login_required
 @require_POST
@@ -295,6 +484,10 @@ def requisition_fulfill(request, pk):
         messages.error(request, "You are not allowed to fulfill this requisition.")
         return redirect('requisition_list')
 
+    if req.status != 'admin_approved':
+        messages.warning(request, "Only admin approved requisitions can be marked fulfilled.")
+        return redirect('requisition_detail', pk=pk)
+
     req.status = 'fulfilled'
     req.save()
     Fulfillment.objects.update_or_create(
@@ -305,6 +498,7 @@ def requisition_fulfill(request, pk):
     return redirect('requisition_detail', pk=pk)
 
 @login_required
+@require_POST
 def delete_requisition(request, pk):
     req = get_object_or_404(Requisition, pk=pk)
 
@@ -317,14 +511,16 @@ def delete_requisition(request, pk):
         messages.error(request, "You do not have permission to delete this requisition.")
         return redirect('requisition_list')
 
-    # Cannot delete after approval
-    if req.status == 'approved':
+    # Cannot delete after approval or fulfillment.
+    if req.status in ['hod_approved', 'admin_approved', 'fulfilled']:
         messages.error(request, "Approved requisitions cannot be deleted.")
         return redirect('requisition_detail', pk=pk)
 
     # Soft delete instead of hard delete
+    restore_requisition_stock(req)
     req.status = 'deleted'
     req.deleted_by = request.user
+    req.deleted_at = timezone.now()
     req.save()
 
     # Create a notification for the requester
@@ -342,7 +538,7 @@ def requisition_list(request):
     user = request.user
     profile = getattr(user, 'profile', None)
 
-    # Get filter from URL (e.g. ?status=submitted)
+    # Get filter from URL (e.g. ?status=pending_hod)
     status_filter = request.GET.get('status')
 
     # HOD always remains department-scoped.
@@ -351,11 +547,11 @@ def requisition_list(request):
             department=profile.department
         ).exclude(status='deleted').order_by('-created')
 
-    # Effective admin sees all requisitions.
+    # Effective admin sees all requisitions once HOD has acted on them.
     elif is_effective_admin(user):
-        qs = Requisition.objects.exclude(status='deleted').order_by('-created')
+        qs = Requisition.objects.exclude(status__in=['deleted', 'pending_hod']).order_by('-created')
 
-    # Normal user → only their own (excluding deleted)
+    # Normal user -> only their own (excluding deleted)
     elif profile:
         qs = Requisition.objects.filter(
             requester=user
@@ -366,15 +562,27 @@ def requisition_list(request):
         qs = Requisition.objects.none()
 
     # Apply status filter AFTER role filtering
-    if status_filter:
+    if status_filter == 'rejected':
+        qs = qs.filter(status__in=['hod_rejected', 'admin_rejected'])
+    elif status_filter:
         qs = qs.filter(status=status_filter)
+
+    status_tabs = [
+        ('', 'All'),
+        ('pending_hod', 'Pending HOD'),
+        ('hod_approved', 'Awaiting Admin'),
+        ('admin_approved', 'Approved'),
+        ('fulfilled', 'Fulfilled'),
+        ('rejected', 'Rejected'),
+    ]
 
     return render(
         request,
         'requisitions/requisition_list.html',
         {
             'requisitions': qs,
-            'current_status': status_filter  # optional (for UI display)
+            'current_status': status_filter,
+            'status_tabs': status_tabs,
         }
     )
 @login_required
@@ -385,7 +593,7 @@ def dashboard_data(request):
     q = RequisitionItem.objects.select_related('requisition','item').all()
     rows = []
     for ri in q:
-        rows.append({'item': ri.item.name, 'date': ri.requisition.created.date(), 'quantity': ri.quantity})
+        rows.append({'item': ri.item.name, 'date': ri.requisition.request_date, 'quantity': ri.quantity})
     if not rows:
         return JsonResponse({'labels': [], 'datasets': []})
     df = pd.DataFrame(rows)
@@ -397,7 +605,7 @@ def dashboard_data(request):
     datasets = []
     for item in top_items:
         series = monthly[monthly['item']==item].set_index('month').reindex(
-            pd.to_datetime(labels).to_period('M').dt.to_timestamp(), fill_value=0
+            pd.to_datetime(labels).to_period('M').to_timestamp(), fill_value=0
         )['quantity'].tolist()
         datasets.append({'label': item, 'data': series})
     return JsonResponse({'labels': labels, 'datasets': datasets})
@@ -413,7 +621,7 @@ def demand_chart_image(request):
         q = RequisitionItem.objects.select_related('requisition','item').all()
         rows = []
         for ri in q:
-            rows.append({'item': ri.item.name, 'date': ri.requisition.created.date(), 'quantity': ri.quantity})
+            rows.append({'item': ri.item.name, 'date': ri.requisition.request_date, 'quantity': ri.quantity})
         
         if not rows:
             # Return a simple placeholder image
@@ -471,7 +679,11 @@ def demand_chart_image(request):
         return HttpResponse(buffer.getvalue(), content_type="image/png")
 
 
+@login_required
 def low_stock_items(request):
+    profile = getattr(request.user, 'profile', None)
+    if not (is_effective_admin(request.user) or (profile and profile.role == 'head')):
+        raise PermissionDenied
 
     low_stock = Item.objects.filter(stock__lte=F('reorder_level'))
 
@@ -490,66 +702,69 @@ def dashboard(request):
 
     # ---------- COUNTS ----------
     if profile and profile.role == 'head':
-        qs = Requisition.objects.filter(department=profile.department)
+
+        qs = Requisition.objects.filter(
+            department=profile.department
+        )
+
     elif is_effective_admin(request.user):
+
         qs = Requisition.objects.all()
+
     else:
         return redirect('user_home')
 
+    # =========================
+    # UPDATED STATUS COUNTS
+    # =========================
+
     total = qs.count()
-    pending = qs.filter(status='submitted').count()
-    approved = qs.filter(status='approved').count()
-    rejected = qs.filter(status='rejected').count()
 
-    # ---------- TREND DATA ----------
-    data = RequisitionItem.objects.values(
-        'requisition__created',
-        'quantity'
+    # Waiting for HOD approval
+    pending = qs.filter(
+        status='pending_hod'
+    ).count()
+
+    awaiting_admin = qs.filter(
+        status='hod_approved'
+    ).count()
+
+    # Fully approved by admin
+    approved = qs.filter(
+        status='admin_approved'
+    ).count()
+
+    fulfilled = qs.filter(
+        status='fulfilled'
+    ).count()
+
+    # Rejected by either HOD or Admin
+    rejected = qs.filter(
+        status__in=['hod_rejected', 'admin_rejected']
+    ).count()
+
+    low_stock_count = Item.objects.filter(stock__lte=F('reorder_level')).count()
+    # ---------- RENDER ----------
+    return render(
+        request,
+        'requisitions/dashboard.html',
+        {
+            'total': total,
+            'pending': pending,
+            'awaiting_admin': awaiting_admin,
+            'approved': approved,
+            'fulfilled': fulfilled,
+            'rejected': rejected,
+            'low_stock_count': low_stock_count,
+        }
     )
-
-    df = pd.DataFrame(data)
-
-    history = []
-    forecast = []
-
-    if not df.empty:
-        df['created'] = pd.to_datetime(df['requisition__created'])
-
-        monthly_data = df.groupby(
-            pd.Grouper(key='created', freq='ME')
-        )['quantity'].sum()
-
-        history = monthly_data.tolist()
-
-        # ARIMA or fallback
-        if len(monthly_data) >= 3:
-            try:
-                model_fit, forecast_series = train_arima_model(monthly_data)
-                forecast = forecast_series.tolist()
-            except:
-                last_value = history[-1]
-                forecast = [last_value, last_value, last_value]
-        else:
-            last_value = history[-1] if history else 0
-            forecast = [last_value, last_value, last_value]
-
-    # ---------- RENDER ONCE ----------
-    return render(request, 'requisitions/dashboard.html', {
-        'total': total,
-        'pending': pending,
-        'approved': approved,
-        'rejected': rejected,
-        'history': history,
-        'forecast': forecast
-    })
-
 
 def arima_forecast(request):
     if plt is None:
         return HttpResponse("Matplotlib is not installed on this server.", status=503)
 
     data = RequisitionItem.objects.values(
-        'requisition__created',
+        'requisition__request_date',
         'quantity'
     )
 
@@ -558,46 +773,24 @@ def arima_forecast(request):
     if df.empty:
         return HttpResponse("No data available for forecast.", status=204)
 
-    df['created'] = pd.to_datetime(df['requisition__created'])
-
-    monthly_data = df.groupby(
-        pd.Grouper(key='created', freq='ME')
-    )['quantity'].sum()
+    df['request_date'] = pd.to_datetime(df['requisition__request_date'])
+    monthly_data = prepare_monthly_series(df.groupby('request_date')['quantity'].sum())
+    history_labels = [date.strftime('%Y-%m') for date in monthly_data.index]
 
     # Create chart
     plt.figure(figsize=(10, 6))
 
     # Plot historical data
-    plt.plot(range(len(monthly_data)), monthly_data.values, marker='o', 
+    plt.plot(history_labels, monthly_data.values, marker='o',
              label='Historical Demand', linewidth=2, color='blue')
 
-    # -------------------------------
-    # CASE 1: Not enough data
-    # -------------------------------
-    if len(monthly_data) < 3:
-        last_value = monthly_data.iloc[-1] if len(monthly_data) > 0 else 0
-        forecast = [last_value, last_value, last_value]
-    else:
-        # -------------------------------
-        # CASE 2: ARIMA
-        # -------------------------------
-        try:
-            model_fit, forecast_series = train_arima_model(monthly_data)
-            forecast = forecast_series.tolist()
-        except Exception:
-            # -------------------------------
-            # CASE 3: ARIMA fails - fallback
-            # -------------------------------
-            last_value = monthly_data.iloc[-1]
-            forecast = [last_value, last_value, last_value]
+    _, forecast_series = train_arima_model(monthly_data)
+    forecast = [max(0, int(round(value))) for value in forecast_series.tolist()]
+    forecast_labels = [date.strftime('%Y-%m') for date in forecast_series.index]
 
     # Plot forecast (next 3 months)
-    forecast_x = range(len(monthly_data), len(monthly_data) + len(forecast))
-    plt.plot(forecast_x, forecast, marker='s', linestyle='--', 
+    plt.plot(forecast_labels, forecast, marker='s', linestyle='--',
              label='Predicted Demand', linewidth=2, color='red')
-
-    # Add vertical line to separate history from forecast
-    plt.axvline(x=len(monthly_data) - 0.5, color='gray', linestyle=':', alpha=0.7)
 
     plt.title('AI Requisition Demand Forecast')
     plt.xlabel('Month')
@@ -617,7 +810,7 @@ def arima_forecast(request):
 def user_list(request):
     if not is_effective_admin(request.user):
         raise PermissionDenied
-    users = User.objects.select_related('profile').all()
+    users = User.objects.select_related('profile', 'profile__department').order_by('-date_joined', 'username')
     return render(request, "requisitions/user_list.html", {"users": users})
 
 # views.py
@@ -634,11 +827,11 @@ def hod_print_requisitions(request):
         from django.core.exceptions import PermissionDenied
         raise PermissionDenied
 
-    # If HOD, show only their department; if admin, show all
+    # If HOD, show only their department; if admin, show all processed requests.
     if profile and profile.role == 'head':
         requisitions = Requisition.objects.filter(department=profile.department)
     else:
-        requisitions = Requisition.objects.all()
+        requisitions = Requisition.objects.exclude(status='pending_hod')
 
     # Create CSV response
     import csv
@@ -681,8 +874,10 @@ def login_view(request):
         user = form.get_user()
         login(request, user)
 
+        profile = getattr(user, 'profile', None)
+
         # Role-based redirect
-        if user.profile.role == 'head':
+        if profile and profile.role == 'head':
             return redirect('dashboard')
         elif is_effective_admin(user):
             return redirect('dashboard')
@@ -693,7 +888,13 @@ def login_view(request):
 
 @login_required
 def user_home(request):
-    return render(request, 'requisitions/user_home.html')
+    requisitions = Requisition.objects.filter(requester=request.user)
+    context = {
+        'total': requisitions.count(),
+        'pending': requisitions.filter(status='pending_hod').count(),
+        'approved': requisitions.filter(status__in=['hod_approved', 'admin_approved', 'fulfilled']).count(),
+    }
+    return render(request, 'requisitions/user_home.html', context)
 
 
 @login_required
@@ -790,6 +991,7 @@ def add_department_user(request):
 
 
 @login_required
+@require_POST
 def delete_department_user(request, user_id):
     """View for HODs to delete users from their department"""
     profile = getattr(request.user, 'profile', None)
@@ -821,6 +1023,7 @@ def delete_department_user(request, user_id):
 
 
 @login_required
+@require_POST
 def activate_department_user(request, user_id):
     """Activate a user in the HOD department user list"""
     profile = getattr(request.user, 'profile', None)
@@ -846,6 +1049,7 @@ def activate_department_user(request, user_id):
 
 
 @login_required
+@require_POST
 def activate_user(request, user_id):
     """View for admin to activate users"""
     if not is_effective_admin(request.user):
@@ -867,6 +1071,7 @@ def activate_user(request, user_id):
 
 
 @login_required
+@require_POST
 def deactivate_user(request, user_id):
     """View for admin to deactivate users"""
     if not is_effective_admin(request.user):
@@ -961,7 +1166,8 @@ def trends_view(request):
         rows.append(
             {
                 'item': ri.item.name,
-                'date': ri.requisition.created.date(),
+                'department': ri.requisition.department.name if ri.requisition.department else 'No department',
+                'date': ri.requisition.request_date,
                 'quantity': ri.quantity,
             }
         )
@@ -971,23 +1177,20 @@ def trends_view(request):
             request,
             'requisitions/trends.html',
             {
-                'top_item_names': [],
-                'top_item_totals': [],
-                'show_department_chart': show_department_chart,
-                'department_labels': [],
-                'department_history_totals': [],
-                'department_forecast_totals': [],
-                'history_labels': [],
-                'history_values': [],
+                'item_history_labels': [],
+                'item_history_datasets': [],
                 'forecast_labels': [],
-                'forecast_values': [],
-                'future_item_names': [],
-                'future_item_totals': [],
+                'item_forecast_datasets': [],
+                'show_department_chart': show_department_chart,
+                'department_trend_labels': [],
+                'department_trend_datasets': [],
             },
         )
 
     df = pd.DataFrame(rows)
     df['month'] = pd.to_datetime(df['date']).dt.to_period('M').dt.to_timestamp()
+    month_index = pd.date_range(df['month'].min(), df['month'].max(), freq='MS')
+    item_history_labels = [month.strftime('%Y-%m') for month in month_index]
 
     item_totals = (
         df.groupby('item')['quantity']
@@ -996,131 +1199,88 @@ def trends_view(request):
     )
     top_items = item_totals.head(5).index.tolist()
 
-    top_item_names = top_items
-    top_item_totals = [int(item_totals[item]) for item in top_items]
+    item_history_datasets = []
+    item_forecast_datasets = []
+    forecast_labels = []
 
-    # Build ARIMA forecast per top item to estimate future most-requested items.
-    future_item_totals = {}
-    chosen_item_history_labels = []
-    chosen_item_history_values = []
-    chosen_item_forecast_labels = []
-    chosen_item_forecast_values = []
-
-    for idx, item_name in enumerate(top_items):
+    for item_name in top_items:
         item_df = df[df['item'] == item_name]
-        monthly_data = (
-            item_df.groupby('month')['quantity']
-            .sum()
-            .sort_index()
-            .asfreq('MS', fill_value=0)
-        )
+        monthly_data = prepare_monthly_series(
+            item_df.set_index('month')['quantity']
+        ).reindex(month_index, fill_value=0)
 
-        history_values = [int(v) for v in monthly_data.tolist()]
-        history_labels = [d.strftime('%Y-%m') for d in monthly_data.index]
-
-        if len(monthly_data) >= 3:
-            try:
-                _, forecast_series = train_arima_model(monthly_data)
-                forecast_values = [max(0, int(round(v))) for v in forecast_series.tolist()]
-            except Exception:
-                last_value = history_values[-1] if history_values else 0
-                forecast_values = [last_value, last_value, last_value]
-        else:
-            last_value = history_values[-1] if history_values else 0
-            forecast_values = [last_value, last_value, last_value]
-
-        future_item_totals[item_name] = int(sum(forecast_values))
-
-        # Keep one top item detailed line chart (the most requested one).
-        if idx == 0:
-            chosen_item_history_labels = history_labels
-            chosen_item_history_values = history_values
-            if monthly_data.index.size:
-                last_month = monthly_data.index[-1]
-                chosen_item_forecast_labels = [
-                    (last_month + pd.DateOffset(months=i)).strftime('%Y-%m')
-                    for i in range(1, len(forecast_values) + 1)
-                ]
-            else:
-                chosen_item_forecast_labels = [
-                    f'Future {i}' for i in range(1, len(forecast_values) + 1)
-                ]
-            chosen_item_forecast_values = forecast_values
-
-    # Department demand comparison for middle chart (highest to lowest).
-    if profile and profile.role == 'head' and profile.department:
-        all_departments = [profile.department]
-    else:
-        all_departments = list(Department.objects.order_by('name'))
-    department_history = {}
-    department_forecast = {}
-
-    for dept in all_departments:
-        dept_items = req_items.filter(requisition__department=dept)
-        dept_rows = [
+        item_history_datasets.append(
             {
-                'date': d.requisition.created.date(),
-                'quantity': d.quantity,
+                'label': item_name,
+                'data': [int(value) for value in monthly_data.tolist()],
             }
-            for d in dept_items
-        ]
-
-        if not dept_rows:
-            department_history[dept.name] = 0
-            department_forecast[dept.name] = 0
-            continue
-
-        dept_df = pd.DataFrame(dept_rows)
-        dept_df['month'] = pd.to_datetime(dept_df['date']).dt.to_period('M').dt.to_timestamp()
-        dept_monthly = (
-            dept_df.groupby('month')['quantity']
-            .sum()
-            .sort_index()
-            .asfreq('MS', fill_value=0)
         )
 
-        history_total = int(dept_monthly.sum())
-        if len(dept_monthly) >= 3:
-            try:
-                _, dept_forecast_series = train_arima_model(dept_monthly)
-                forecast_total = int(sum(max(0, int(round(v))) for v in dept_forecast_series.tolist()))
-            except Exception:
-                last_val = int(dept_monthly.iloc[-1]) if len(dept_monthly) else 0
-                forecast_total = last_val * 3
-        else:
-            last_val = int(dept_monthly.iloc[-1]) if len(dept_monthly) else 0
-            forecast_total = last_val * 3
+        _, forecast_series = train_arima_model(monthly_data)
+        forecast_values = [max(0, int(round(value))) for value in forecast_series.tolist()]
+        if not forecast_labels:
+            forecast_labels = [month.strftime('%Y-%m') for month in forecast_series.index]
 
-        department_history[dept.name] = history_total
-        department_forecast[dept.name] = forecast_total
+        item_forecast_datasets.append(
+            {
+                'label': item_name,
+                'data': forecast_values,
+            }
+        )
 
-    sorted_departments = sorted(
-        [dept.name for dept in all_departments],
-        key=lambda name: (department_history.get(name, 0) + department_forecast.get(name, 0)),
-        reverse=True,
-    )
+    department_trend_labels = item_history_labels + forecast_labels
+    department_trend_datasets = []
+    if show_department_chart:
+        department_totals = (
+            df.groupby('department')['quantity']
+            .sum()
+            .sort_values(ascending=False)
+        )
+        top_departments = department_totals.head(6).index.tolist()
 
-    sorted_future_items = sorted(
-        future_item_totals.items(),
-        key=lambda x: x[1],
-        reverse=True,
-    )
-    future_item_names = [name for name, _ in sorted_future_items]
-    future_item_values = [value for _, value in sorted_future_items]
+        for department_name in top_departments:
+            department_df = df[df['department'] == department_name]
+            department_monthly = prepare_monthly_series(
+                department_df.set_index('month')['quantity']
+            ).reindex(month_index, fill_value=0)
+            _, department_forecast = train_arima_model(department_monthly)
+            department_forecast_values = [
+                max(0, int(round(value))) for value in department_forecast.tolist()
+            ]
+
+            department_trend_datasets.append(
+                {
+                    'label': department_name,
+                    'data': [int(value) for value in department_monthly.tolist()] + department_forecast_values,
+                }
+            )
 
     context = {
-        'top_item_names': top_item_names,
-        'top_item_totals': top_item_totals,
+        'item_history_labels': item_history_labels,
+        'item_history_datasets': item_history_datasets,
+        'forecast_labels': forecast_labels,
+        'item_forecast_datasets': item_forecast_datasets,
         'show_department_chart': show_department_chart,
-        'department_labels': sorted_departments,
-        'department_history_totals': [department_history.get(name, 0) for name in sorted_departments],
-        'department_forecast_totals': [department_forecast.get(name, 0) for name in sorted_departments],
-        'history_labels': chosen_item_history_labels,
-        'history_values': chosen_item_history_values,
-        'forecast_labels': chosen_item_forecast_labels,
-        'forecast_values': chosen_item_forecast_values,
-        'future_item_names': future_item_names,
-        'future_item_totals': future_item_values,
+        'department_trend_labels': department_trend_labels,
+        'department_trend_datasets': department_trend_datasets,
     }
 
     return render(request, 'requisitions/trends.html', context)
+
+def test_email(request):
+
+    try:
+
+        result = send_mail(
+            subject='SMTP Test',
+            message='Testing Django Gmail SMTP.',
+            from_email=settings.EMAIL_HOST_USER,
+            recipient_list=[settings.EMAIL_HOST_USER],
+            fail_silently=False,
+        )
+
+        return HttpResponse(f"SUCCESS. Emails sent: {result}")
+
+    except Exception as e:
+
+        return HttpResponse(f"ERROR: {str(e)}")

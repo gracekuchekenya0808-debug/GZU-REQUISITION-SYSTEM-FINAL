@@ -1,32 +1,36 @@
 {% extends 'requisitions/base.html' %}
 
+{% block title %}Home | GZU Requisitions{% endblock %}
+
 {% block content %}
-
-<div class="container mt-4">
-
-    <h2>Welcome {{ user.username }}</h2>
-    <p>Select an option below:</p>
-
-    <div class="d-flex gap-3 mt-4">
-
-        <a href="{% url 'requisition_create' %}" class="btn btn-primary">
-            Create Requisition
-        </a>
-
-        <!-- Button for viewing requisitions -->
-        <a href="{% url 'user_requisition_list' %}" class="btn btn-secondary">
-            View My Requisitions
-        </a>
-
-        <!-- Manage Users (HOD only) -->
-        {% if user.profile.role == 'head' %}
-            <a href="{% url 'manage_department_users' %}" class="btn btn-warning">
-                Manage Users
-            </a>
-        {% endif %}
-
-    </div>
-
+<div class="page-header">
+  <div>
+    <div class="page-kicker">My Workspace</div>
+    <h1 class="page-title">Welcome, {{ user.get_full_name|default:user.username }}</h1>
+  </div>
+  <div class="page-actions">
+    <a href="{% url 'requisition_create' %}" class="btn btn-primary">
+      <i data-lucide="plus"></i><span>New Requisition</span>
+    </a>
+  </div>
 </div>
 
+<div class="metric-grid">
+  <a class="metric-card" href="{% url 'user_requisition_list' %}">
+    <span class="metric-label">My Requests</span>
+    <span class="metric-value">{{ total }}</span>
+  </a>
+  <a class="metric-card" href="{% url 'requisition_list' %}?status=pending_hod">
+    <span class="metric-label">Pending</span>
+    <span class="metric-value">{{ pending }}</span>
+  </a>
+  <a class="metric-card" href="{% url 'user_requisition_list' %}">
+    <span class="metric-label">Approved or Fulfilled</span>
+    <span class="metric-value">{{ approved }}</span>
+  </a>
+  <a class="metric-card" href="{% url 'requisition_create' %}">
+    <span class="metric-label">Create</span>
+    <span class="metric-value"><i data-lucide="plus-circle"></i></span>
+  </a>
+</div>
 {% endblock %}

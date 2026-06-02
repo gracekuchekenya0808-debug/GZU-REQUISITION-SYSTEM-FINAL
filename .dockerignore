@@ -1,0 +1,12 @@
+.git
+.vscode
+venv
+__pycache__
+*.pyc
+*.pyo
+*.sqlite3
+db.sqlite3
+.django-runserver*.log
+staticfiles
+Dockerfile
+fly.toml

@@ -1,96 +1,73 @@
 {% extends 'requisitions/base.html' %}
 
+{% block title %}Dashboard | GZU Requisitions{% endblock %}
+
 {% block content %}
-
-<!-- Hover effect for clickable cards -->
-<style>
-.card:hover {
-    transform: scale(1.05);
-    transition: 0.2s;
-    cursor: pointer;
-}
-</style>
-
-<h2 class="mb-4">Dashboard — Insights</h2>
-
-<!-- ===== Statistics Cards ===== -->
-
-<div class="row row-cols-1 row-cols-md-4 g-4 text-center mb-4">
-
-  <div class="col">
-    <a href="{% url 'requisition_list' %}" class="text-decoration-none text-dark">
-      <div class="card shadow h-100">
-        <div class="card-body">
-          <h5 class="card-title">Total Requisitions</h5>
-          <h3 class="card-text">{{ total }}</h3>
-        </div>
-      </div>
-    </a>
+<div class="page-header">
+  <div>
+    <div class="page-kicker">Operations</div>
+    <h1 class="page-title">Dashboard</h1>
   </div>
 
-  <div class="col">
-    <a href="{% url 'requisition_list' %}?status=submitted" class="text-decoration-none text-dark">
-      <div class="card bg-warning text-dark shadow h-100">
-        <div class="card-body">
-          <h5 class="card-title">Pending Requests</h5>
-          <h3 class="card-text">{{ pending }}</h3>
-        </div>
-      </div>
+  <div class="page-actions">
+    <a href="{% url 'requisition_list' %}" class="btn btn-outline-secondary">
+      <i data-lucide="clipboard-list"></i><span>Requisitions</span>
+    </a>
+    <a href="{% url 'hod_view_stock' %}" class="btn btn-outline-secondary">
+      <i data-lucide="boxes"></i><span>Stock</span>
+    </a>
+    <a href="{% url 'trends' %}" class="btn btn-primary">
+      <i data-lucide="chart-no-axes-combined"></i><span>Trends</span>
     </a>
   </div>
-
-  <div class="col">
-    <a href="{% url 'requisition_list' %}?status=approved" class="text-decoration-none text-white">
-      <div class="card bg-success shadow h-100">
-        <div class="card-body">
-          <h5 class="card-title">Approved Requests</h5>
-          <h3 class="card-text">{{ approved }}</h3>
-        </div>
-      </div>
-    </a>
-  </div>
-
-  <div class="col">
-    <a href="{% url 'requisition_list' %}?status=rejected" class="text-decoration-none text-white">
-      <div class="card bg-danger shadow h-100">
-        <div class="card-body">
-          <h5 class="card-title">Rejected Requests</h5>
-          <h3 class="card-text">{{ rejected }}</h3>
-        </div>
-      </div>
-    </a>
-  </div>
-
 </div>
 
-<!-- ===== ACTION BUTTONS ===== -->
-
-{% if user.is_staff or user.profile.role == 'head' %}
-<div class="d-flex flex-wrap gap-3 mb-4">
-
-  <a href="{% url 'requisition_list' %}" class="btn btn-primary">
-    View All Requisitions
+<div class="metric-grid">
+  <a class="metric-card" href="{% url 'requisition_list' %}">
+    <span class="metric-label">Total</span>
+    <span class="metric-value">{{ total }}</span>
   </a>
 
-  <a href="{% url 'hod_view_stock' %}" class="btn btn-info">
-    View Stock
+  <a class="metric-card" href="{% url 'requisition_list' %}?status=pending_hod">
+    <span class="metric-label">Pending HOD</span>
+    <span class="metric-value">{{ pending }}</span>
   </a>
 
-  <a href="{% url 'hod_print_requisitions' %}" class="btn btn-secondary">
-    Print Requisitions
+  <a class="metric-card" href="{% url 'requisition_list' %}?status=hod_approved">
+    <span class="metric-label">Awaiting Admin</span>
+    <span class="metric-value">{{ awaiting_admin }}</span>
   </a>
 
-  <a href="{% url 'trends' %}" class="btn btn-success">
-    View Trends
+  <a class="metric-card" href="{% url 'low_stock' %}">
+    <span class="metric-label">Low Stock</span>
+    <span class="metric-value">{{ low_stock_count }}</span>
+  </a>
+
+  <a class="metric-card" href="{% url 'requisition_list' %}?status=admin_approved">
+    <span class="metric-label">Approved</span>
+    <span class="metric-value">{{ approved }}</span>
+  </a>
+
+  <a class="metric-card" href="{% url 'requisition_list' %}?status=fulfilled">
+    <span class="metric-label">Fulfilled</span>
+    <span class="metric-value">{{ fulfilled }}</span>
+  </a>
+
+  <a class="metric-card" href="{% url 'requisition_list' %}?status=rejected">
+    <span class="metric-label">Rejected</span>
+    <span class="metric-value">{{ rejected }}</span>
   </a>
 
   {% if user.profile.role == 'head' %}
-    <a href="{% url 'manage_department_users' %}" class="btn btn-warning">
-      Manage Users
+    <a class="metric-card" href="{% url 'manage_department_users' %}">
+      <span class="metric-label">Users</span>
+      <span class="metric-value"><i data-lucide="users"></i></span>
+    </a>
+  {% else %}
+    <a class="metric-card" href="{% url 'user_list' %}">
+      <span class="metric-label">Users</span>
+      <span class="metric-value"><i data-lucide="users"></i></span>
     </a>
   {% endif %}
-
 </div>
-{% endif %}
-
 {% endblock %}

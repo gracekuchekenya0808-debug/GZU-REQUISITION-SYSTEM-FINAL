@@ -38,7 +38,7 @@ deactivate () {
 # unset irrelevant variables
 deactivate nondestructive
 
-VIRTUAL_ENV="C:\Users\DELL\Desktop\gzu_ai_requsition\gzu_requisitions\venv"
+VIRTUAL_ENV="C:\Users\DELL\Desktop\PART 4.2 SYSTEM\venv"
 export VIRTUAL_ENV
 
 _OLD_VIRTUAL_PATH="$PATH"

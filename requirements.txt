@@ -1,0 +1,6 @@
+Django==5.2.13
+gunicorn==23.0.0
+pandas==3.0.2
+statsmodels==0.14.6
+matplotlib==3.10.9
+whitenoise==6.11.0

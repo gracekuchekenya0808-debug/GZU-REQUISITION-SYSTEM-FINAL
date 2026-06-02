@@ -1,49 +1,57 @@
 {% extends 'requisitions/base.html' %}
 
+{% block title %}Stock | GZU Requisitions{% endblock %}
+
 {% block content %}
-<div class="card shadow-sm">
-  <div class="card-body">
+<div class="page-header">
+  <div>
+    <div class="page-kicker">Inventory</div>
+    <h1 class="page-title">Stock</h1>
+  </div>
+  <div class="page-actions">
+    {% if can_add_stock %}
+      <a href="{% url 'add_stock' %}" class="btn btn-primary">
+        <i data-lucide="plus"></i><span>Add Stock</span>
+      </a>
+    {% endif %}
+  </div>
+</div>
 
-    <!-- Header + Button -->
-    <div class="d-flex justify-content-between align-items-center mb-4">
-      <h2 class="card-title mb-0">Stock in Department</h2>
+<div class="panel">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle">
+      <thead>
+        <tr>
+          <th>Item</th>
+          <th>SKU</th>
+          <th class="text-end">Stock</th>
+          <th class="text-end">Reorder Level</th>
+          <th>Status</th>
+        </tr>
+      </thead>
 
-      {% if can_add_stock %}
-        <a href="{% url 'add_stock' %}" class="btn btn-success">
-          Add Stock
-        </a>
-      {% endif %}
-    </div>
-
-    <div class="table-responsive">
-      <table class="table table-striped table-bordered table-hover align-middle mb-0">
-        <thead class="table-dark">
+      <tbody>
+        {% for item in items %}
           <tr>
-            <th scope="col">Item</th>
-            <th scope="col">SKU</th>
-            <th scope="col">Stock Left</th>
-            <th scope="col">Reorder Level</th>
+            <td class="fw-bold">{{ item.name }}</td>
+            <td>{% if item.sku %}{{ item.sku }}{% else %}<span class="text-muted">None</span>{% endif %}</td>
+            <td class="text-end {% if item.stock <= item.reorder_level %}stock-low{% endif %}">{{ item.stock }}</td>
+            <td class="text-end">{{ item.reorder_level }}</td>
+            <td>
+              {% if item.stock <= item.reorder_level %}
+                <span class="status-badge status-rejected">Low stock</span>
+              {% else %}
+                <span class="status-badge status-approved">Healthy</span>
+              {% endif %}
+            </td>
           </tr>
-        </thead>
-
-        <tbody>
-          {% for item in items %}
+        {% empty %}
           <tr>
-            <td>{{ item.name }}</td>
-            <td>{{ item.sku }}</td>
-            <td>{{ item.stock }}</td>
-            <td>{{ item.reorder_level }}</td>
+            <td colspan="5"><div class="empty-state">No stock items found.</div></td>
           </tr>
-          {% empty %}
-          <tr>
-            <td colspan="4" class="text-center">No stock items found.</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-
-      </table>
-    </div>
-
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
 </div>
 {% endblock %}

@@ -1,99 +1,154 @@
 {% extends 'requisitions/base.html' %}
+
+{% block title %}Requisition #{{ req.id }} | GZU Requisitions{% endblock %}
+
 {% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-kicker">Requisition</div>
+    <h1 class="page-title">Request #{{ req.id }}</h1>
+  </div>
 
-<div class="container mt-4">
+  <div class="page-actions">
+    <a href="{% url 'print_requisition' req.id %}" class="btn btn-outline-secondary">
+      <i data-lucide="printer"></i><span>Print</span>
+    </a>
+    <a href="{% url 'requisition_list' %}" class="btn btn-outline-secondary">
+      <i data-lucide="arrow-left"></i><span>Back</span>
+    </a>
+  </div>
+</div>
 
-  <div class="card shadow-sm p-4">
-    <h2 class="mb-3">Requisition #{{ req.id }}</h2>
+<div class="row g-3">
+  <div class="col-lg-8">
+    <div class="panel">
+      <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
+        <div>
+          <h2 class="h5 mb-1">Request Details</h2>
+          <div class="text-muted small">Created {{ req.created|date:"M d, Y H:i" }}</div>
+        </div>
+        <span class="status-badge {{ req.status_badge_class }}">{{ req.status_label }}</span>
+      </div>
 
-    <p><strong>Status:</strong> {{ req.status }}</p>
-    <p><strong>Created:</strong> {{ req.created }}</p>
-    <p><strong>Notes:</strong> {{ req.notes }}</p>
+      <div class="row g-3 mb-4">
+        <div class="col-md-4">
+          <div class="text-muted small">Requester</div>
+          <div class="fw-bold">{{ req.requester.get_full_name|default:req.requester.username }}</div>
+        </div>
+        <div class="col-md-4">
+          <div class="text-muted small">Department</div>
+          <div class="fw-bold">{% if req.department %}{{ req.department.name }}{% else %}None{% endif %}</div>
+        </div>
+        <div class="col-md-4">
+          <div class="text-muted small">Request Date</div>
+          <div class="fw-bold">{{ req.request_date|date:"M d, Y" }}</div>
+        </div>
+      </div>
 
-    <hr>
+      <h3 class="h6 text-uppercase text-muted">Items</h3>
+      <div class="table-responsive mb-4">
+        <table class="table table-hover align-middle">
+          <thead>
+            <tr>
+              <th>Item</th>
+              <th>SKU</th>
+              <th class="text-end">Requested</th>
+              <th class="text-end">Current Stock</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for it in req.items.all %}
+              <tr>
+                <td class="fw-bold">{{ it.item.name }}</td>
+                <td>{% if it.item.sku %}{{ it.item.sku }}{% else %}<span class="text-muted">None</span>{% endif %}</td>
+                <td class="text-end">{{ it.quantity }}</td>
+                <td class="text-end {% if it.item.stock <= it.item.reorder_level %}stock-low{% endif %}">{{ it.item.stock }}</td>
+              </tr>
+            {% empty %}
+              <tr>
+                <td colspan="4"><div class="empty-state">No items on this requisition.</div></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
 
-    <h4>Items</h4>
-    <ul class="list-group mb-4">
-      {% for it in req.items.all %}
-        <li class="list-group-item">
-          {{ it.quantity }} x {{ it.item.name }}
-        </li>
-      {% endfor %}
-    </ul>
+      <h3 class="h6 text-uppercase text-muted">Notes</h3>
+      <p class="mb-0">{% if req.notes %}{{ req.notes }}{% else %}<span class="text-muted">No notes provided.</span>{% endif %}</p>
+    </div>
+  </div>
 
-    <!-- ACTION BUTTONS -->
-    <div class="d-flex flex-wrap gap-2 mb-3">
+  <div class="col-lg-4">
+    <div class="panel mb-3">
+      <h2 class="h5 mb-3">Approval Trail</h2>
 
-      <!-- PRINT BUTTON (Admin + HOD + Requester) -->
-      {% if user.is_staff or user.profile.role == 'head' or user == req.requester %}
-        <a href="{% url 'print_requisition' req.id %}" 
-           class="btn btn-secondary">
-           Print
-        </a>
-      {% endif %}
-
-      <!-- VIEW STOCK (HOD ONLY) -->
-      {% if user.profile.role == 'head' %}
-        <a href="{% url 'hod_view_stock' %}" 
-           class="btn btn-info">
-           View Stock
-        </a>
-      {% endif %}
-
-      <!-- DELETE BUTTON (Admin + HOD) -->
-      {% if user.is_staff or user.profile.role == 'head' %}
-        {% if req.status != 'approved' %}
-          <a href="{% url 'delete_requisition' req.id %}"
-             class="btn btn-danger">
-             Delete
-          </a>
+      <div class="mb-3">
+        <div class="text-muted small">HOD Approval</div>
+        {% if req.hod_approved_by %}
+          <div class="fw-bold">{{ req.hod_approved_by.get_full_name|default:req.hod_approved_by.username }}</div>
+          <div class="small text-muted">{{ req.hod_approval_date|date:"M d, Y H:i" }}</div>
+        {% else %}
+          <div class="text-muted">Waiting</div>
         {% endif %}
-      {% endif %}
+      </div>
 
+      <div>
+        <div class="text-muted small">Admin Approval</div>
+        {% if req.admin_approved_by %}
+          <div class="fw-bold">{{ req.admin_approved_by.get_full_name|default:req.admin_approved_by.username }}</div>
+          <div class="small text-muted">{{ req.admin_approval_date|date:"M d, Y H:i" }}</div>
+        {% else %}
+          <div class="text-muted">Waiting</div>
+        {% endif %}
+      </div>
     </div>
 
-    <!-- ADMIN ACTIONS -->
-    {% if user.is_staff %}
+    {% if can_hod_process or can_admin_process %}
+      <div class="panel mb-3">
+        <h2 class="h5 mb-3">{% if can_hod_process %}HOD Decision{% else %}Admin Decision{% endif %}</h2>
 
-      {% if req.status == 'submitted' %}
-
-        <form method="post" action="{% url 'requisition_approve' req.id %}" class="mb-3">
+        <form method="post" action="{% url 'requisition_approve' req.id %}" class="mb-2">
           {% csrf_token %}
           <input type="hidden" name="action" value="approve">
-
-          <div class="mb-2">
-            <textarea name="comment" class="form-control" placeholder="Comment (optional)"></textarea>
-          </div>
-
-          <div class="d-flex gap-2">
-            <button class="btn btn-success" type="submit">Approve</button>
-          </div>
+          <textarea name="comment" class="form-control mb-2" rows="3" placeholder="Comment (optional)"></textarea>
+          <button class="btn btn-success w-100" type="submit">
+            <i data-lucide="check"></i><span>Approve</span>
+          </button>
         </form>
 
         <form method="post" action="{% url 'requisition_approve' req.id %}">
           {% csrf_token %}
           <input type="hidden" name="action" value="reject">
-
-          <div class="d-flex gap-2">
-            <button class="btn btn-danger" type="submit">Reject</button>
-          </div>
+          <button class="btn btn-outline-danger w-100" type="submit">
+            <i data-lucide="x"></i><span>Reject</span>
+          </button>
         </form>
-
-      {% endif %}
-
-      {% if req.status == 'approved' %}
-        <form method="post" action="{% url 'requisition_fulfill' req.id %}" class="mt-3">
-          {% csrf_token %}
-          <div class="d-flex gap-2">
-            <button class="btn btn-primary">Mark Fulfilled</button>
-          </div>
-        </form>
-      {% endif %}
-
+      </div>
     {% endif %}
 
+    {% if can_fulfill %}
+      <div class="panel mb-3">
+        <h2 class="h5 mb-3">Fulfillment</h2>
+        <form method="post" action="{% url 'requisition_fulfill' req.id %}">
+          {% csrf_token %}
+          <button class="btn btn-primary w-100" type="submit">
+            <i data-lucide="package-check"></i><span>Mark Fulfilled</span>
+          </button>
+        </form>
+      </div>
+    {% endif %}
+
+    {% if can_delete %}
+      <div class="panel">
+        <h2 class="h5 mb-3">Administrative Action</h2>
+        <form method="post" action="{% url 'delete_requisition' req.id %}" onsubmit="return confirm('Delete this requisition?');">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-outline-danger w-100">
+            <i data-lucide="trash-2"></i><span>Delete</span>
+          </button>
+        </form>
+      </div>
+    {% endif %}
   </div>
-
 </div>
-
 {% endblock %}

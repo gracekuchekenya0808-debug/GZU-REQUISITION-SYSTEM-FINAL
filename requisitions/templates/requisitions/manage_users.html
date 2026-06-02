@@ -1,96 +1,79 @@
 {% extends 'requisitions/base.html' %}
 
+{% block title %}Department Users | GZU Requisitions{% endblock %}
+
 {% block content %}
-
-<div class="container mt-4">
-
-  <div class="card shadow-sm p-4">
-    <h2 class="mb-3">Manage Department Users</h2>
-    
-    <p class="text-muted">
-      Department: <strong>{{ department.name }}</strong>
-    </p>
-
-    <!-- Add User Button -->
-    <div class="mb-3">
-      <a href="{% url 'add_department_user' %}" class="btn btn-success">
-        Add New User
-      </a>
-    </div>
-
-    <!-- Users List -->
-    {% if users %}
-      <table class="table table-striped table-bordered">
-        <thead>
-          <tr>
-            <th>Username</th>
-            <th>Name</th>
-            <th>Email</th>
-            <th>Role</th>
-            <th>Status</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for user in users %}
-            <tr>
-              <td>{{ user.username }}</td>
-              <td>{{ user.first_name }} {{ user.last_name }}</td>
-              <td>{{ user.email }}</td>
-              <td>
-                {% if user.profile.role == 'user' %}
-                  <span class="badge bg-info">User</span>
-                {% elif user.profile.role == 'head' %}
-                  <span class="badge bg-warning">Head</span>
-                {% elif user.profile.role == 'admin' %}
-                  <span class="badge bg-danger">Admin</span>
-                {% endif %}
-              </td>
-              <td>
-                {% if user.is_active %}
-                  <span class="badge bg-success">Active</span>
-                {% else %}
-                  <span class="badge bg-secondary">Inactive</span>
-                {% endif %}
-              </td>
-              <td>
-                {% if user != request.user %}
-                  {% if user.is_active %}
-                    <a href="{% url 'delete_department_user' user.id %}"
-                       class="btn btn-sm btn-danger"
-                       onclick="return confirm('Are you sure you want to deactivate this user?');">
-                      Deactivate
-                    </a>
-                  {% else %}
-                    <a href="{% url 'activate_department_user' user.id %}"
-                       class="btn btn-sm btn-success"
-                       onclick="return confirm('Are you sure you want to activate this user?');">
-                      Activate
-                    </a>
-                  {% endif %}
-                {% else %}
-                  <span class="text-muted">Your Account</span>
-                {% endif %}
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    {% else %}
-      <div class="alert alert-info">
-        No users found in your department.
-      </div>
-    {% endif %}
-
-    <!-- Back Button -->
-    <div class="mt-3">
-      <a href="{% url 'dashboard' %}" class="btn btn-secondary">
-        ← Back to Dashboard
-      </a>
-    </div>
-
+<div class="page-header">
+  <div>
+    <div class="page-kicker">Department</div>
+    <h1 class="page-title">Users in {{ department.name }}</h1>
   </div>
-
+  <div class="page-actions">
+    <a href="{% url 'add_department_user' %}" class="btn btn-primary">
+      <i data-lucide="user-plus"></i><span>Add User</span>
+    </a>
+    <a href="{% url 'dashboard' %}" class="btn btn-outline-secondary">
+      <i data-lucide="arrow-left"></i><span>Back</span>
+    </a>
+  </div>
 </div>
 
+<div class="panel">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle">
+      <thead>
+        <tr>
+          <th>Username</th>
+          <th>Name</th>
+          <th>Email</th>
+          <th>Role</th>
+          <th>Status</th>
+          <th class="text-end">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for user in users %}
+          <tr>
+            <td class="fw-bold">{{ user.username }}</td>
+            <td>{{ user.get_full_name|default:"Not set" }}</td>
+            <td>{% if user.email %}{{ user.email }}{% else %}<span class="text-muted">None</span>{% endif %}</td>
+            <td><span class="status-badge status-muted">{{ user.profile.get_role_display }}</span></td>
+            <td>
+              {% if user.is_active %}
+                <span class="status-badge status-approved">Active</span>
+              {% else %}
+                <span class="status-badge status-muted">Inactive</span>
+              {% endif %}
+            </td>
+            <td class="text-end">
+              {% if user != request.user %}
+                {% if user.is_active %}
+                  <form method="post" action="{% url 'delete_department_user' user.id %}" class="d-inline" onsubmit="return confirm('Deactivate this user?');">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-sm btn-outline-danger">
+                      <i data-lucide="user-x"></i><span>Deactivate</span>
+                    </button>
+                  </form>
+                {% else %}
+                  <form method="post" action="{% url 'activate_department_user' user.id %}" class="d-inline" onsubmit="return confirm('Activate this user?');">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-sm btn-outline-success">
+                      <i data-lucide="user-check"></i><span>Activate</span>
+                    </button>
+                  </form>
+                {% endif %}
+              {% else %}
+                <span class="text-muted small">Current account</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr>
+            <td colspan="6"><div class="empty-state">No users found in this department.</div></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
 {% endblock %}

@@ -1,43 +1,53 @@
 {% extends 'requisitions/base.html' %}
 
+{% block title %}My Requisitions | GZU Requisitions{% endblock %}
+
 {% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-kicker">Workflow</div>
+    <h1 class="page-title">My Requisitions</h1>
+  </div>
+  <div class="page-actions">
+    <a href="{% url 'requisition_create' %}" class="btn btn-primary">
+      <i data-lucide="plus"></i><span>New Requisition</span>
+    </a>
+  </div>
+</div>
 
-<h2 class="mb-3">My Requisitions</h2>
-
-<table class="table table-striped">
-    <thead>
+<div class="panel">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle">
+      <thead>
         <tr>
-            <th>ID</th>
-            <th>Created</th>
-            <th>Status</th>
-            <th>Actions</th>
+          <th>ID</th>
+          <th>Created</th>
+          <th>Status</th>
+          <th class="text-end">Actions</th>
         </tr>
-    </thead>
-    <tbody>
+      </thead>
+      <tbody>
         {% for req in requisitions %}
-        <tr>
-            <td>{{ req.id }}</td>
-            <td>{{ req.created }}</td>
-            <td>
-                {% if req.status == 'submitted' %}
-                    <span class="badge bg-warning">Pending</span>
-                {% elif req.status == 'approved' %}
-                    <span class="badge bg-success">Approved</span>
-                {% elif req.status == 'rejected' %}
-                    <span class="badge bg-danger">Rejected</span>
-                {% endif %}
+          <tr>
+            <td>#{{ req.id }}</td>
+            <td>{{ req.created|date:"M d, Y H:i" }}</td>
+            <td><span class="status-badge {{ req.status_badge_class }}">{{ req.status_label }}</span></td>
+            <td class="text-end">
+              <a href="{% url 'requisition_detail' req.id %}" class="btn btn-sm btn-outline-secondary">
+                <i data-lucide="eye"></i><span>View</span>
+              </a>
+              <a href="{% url 'print_requisition' req.id %}" class="btn btn-sm btn-outline-secondary">
+                <i data-lucide="printer"></i><span>Print</span>
+              </a>
             </td>
-            <td>
-                <a href="{% url 'requisition_detail' req.id %}" class="btn btn-sm btn-outline-primary">View</a>
-                <a href="{% url 'print_requisition' req.id %}" class="btn btn-sm btn-outline-secondary">Print</a>
-            </td>
-        </tr>
+          </tr>
         {% empty %}
-        <tr>
-            <td colspan="4">No requisitions found.</td>
-        </tr>
+          <tr>
+            <td colspan="4"><div class="empty-state">No requisitions found.</div></td>
+          </tr>
         {% endfor %}
-    </tbody>
-</table>
-
+      </tbody>
+    </table>
+  </div>
+</div>
 {% endblock %}

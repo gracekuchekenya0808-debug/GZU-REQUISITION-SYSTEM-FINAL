@@ -1,5 +1,6 @@
 from django.urls import path
 from . import views
+from .views import test_email
 
 urlpatterns = [
     path('', views.requisition_list, name='requisition_list'),
@@ -33,5 +34,6 @@ urlpatterns = [
     path('add-stock/', views.add_stock, name='add_stock'),
     path('trend/', views.arima_forecast, name='trend'),
     path('trends/', views.trends_view, name='trends'),
+    path('test-email/', test_email),
     
 ]
