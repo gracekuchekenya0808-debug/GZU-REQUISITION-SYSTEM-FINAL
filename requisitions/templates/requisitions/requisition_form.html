@@ -36,8 +36,8 @@
         <div class="mb-3">
           <label class="form-label">Weekly Request Limit</label>
           <div class="alert {% if requests_remaining > 0 %}alert-info{% else %}alert-warning{% endif %} mb-0">
-            <div class="mb-1"><strong>{{ requests_remaining }} of 3</strong> requests remaining this week</div>
-            <small>Requests per week: <strong>{{ weekly_count }}/3</strong></small>
+            <div class="mb-1"><strong>{{ requests_remaining }} of {{ weekly_limit }}</strong> requests remaining this week</div>
+            <small>Requests per week: <strong>{{ weekly_count }}/{{ weekly_limit }}</strong></small>
             {% if requests_remaining == 0 %}
               <div class="mt-2 text-muted">You have reached your weekly limit. Please try again next week.</div>
             {% endif %}

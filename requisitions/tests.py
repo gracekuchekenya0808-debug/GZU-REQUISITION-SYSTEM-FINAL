@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from .analytics import prepare_monthly_series, train_arima_model
 from .models import Department, Item, Profile, Requisition, RequisitionItem
+from .views import WEEKLY_REQUISITION_LIMIT
 
 
 class ForecastingTests(TestCase):
@@ -88,6 +89,57 @@ class RequisitionWorkflowTests(TestCase):
         requisition = Requisition.objects.get()
         self.assertFalse(requisition.stock_deducted)
         self.assertEqual(RequisitionItem.objects.get().quantity, 4)
+
+    def test_create_requisition_allows_ten_requests_per_week(self):
+        for _ in range(WEEKLY_REQUISITION_LIMIT - 1):
+            Requisition.objects.create(
+                requester=self.user,
+                department=self.department,
+                status="pending_hod",
+            )
+
+        self.client.login(username="alice", password="pass12345")
+        response = self.client.get(reverse("requisition_create"))
+
+        self.assertEqual(response.context["weekly_limit"], 10)
+        self.assertEqual(response.context["weekly_count"], 9)
+        self.assertEqual(response.context["requests_remaining"], 1)
+        self.assertContains(response, "1 of 10")
+        self.assertContains(response, "9/10")
+
+        response = self.client.post(
+            reverse("requisition_create"),
+            {
+                "request_date": timezone.now().date().isoformat(),
+                "notes": "Tenth weekly request",
+                "form-TOTAL_FORMS": "1",
+                "form-INITIAL_FORMS": "0",
+                "form-MIN_NUM_FORMS": "1",
+                "form-MAX_NUM_FORMS": "1",
+                "form-0-item": str(self.item.id),
+                "form-0-quantity": "1",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Requisition.objects.count(), WEEKLY_REQUISITION_LIMIT)
+
+        response = self.client.post(
+            reverse("requisition_create"),
+            {
+                "request_date": timezone.now().date().isoformat(),
+                "notes": "Eleventh weekly request",
+                "form-TOTAL_FORMS": "1",
+                "form-INITIAL_FORMS": "0",
+                "form-MIN_NUM_FORMS": "1",
+                "form-MAX_NUM_FORMS": "1",
+                "form-0-item": str(self.item.id),
+                "form-0-quantity": "1",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Requisition.objects.count(), WEEKLY_REQUISITION_LIMIT)
 
     def test_admin_approval_deducts_stock_once(self):
         requisition = Requisition.objects.create(

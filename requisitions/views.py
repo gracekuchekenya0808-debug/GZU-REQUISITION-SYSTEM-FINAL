@@ -20,6 +20,8 @@ from io import BytesIO
 from .forms import RequisitionForm, RequisitionItemFormSet, StockForm
 from .analytics import prepare_monthly_series, train_arima_model
 
+WEEKLY_REQUISITION_LIMIT = 10
+
 try:
     import matplotlib
     matplotlib.use('Agg')
@@ -121,12 +123,12 @@ def requisition_create(request):
         formset = RequisitionItemFormSet(request.POST)
 
         if form.is_valid() and formset.is_valid():
-            # CHECK WEEKLY REQUEST LIMIT (3 per week)
+            # CHECK WEEKLY REQUEST LIMIT
             weekly_count = get_weekly_request_count(request.user)
-            if weekly_count >= 3:
+            if weekly_count >= WEEKLY_REQUISITION_LIMIT:
                 messages.error(
                     request,
-                    f"You have reached the maximum of 3 requisition requests per week. "
+                    f"You have reached the maximum of {WEEKLY_REQUISITION_LIMIT} requisition requests per week. "
                     f"You currently have {weekly_count} active requests. Please try again next week."
                 )
                 return redirect('requisition_create')
@@ -185,13 +187,14 @@ def requisition_create(request):
 
     # Display current weekly request count
     weekly_count = get_weekly_request_count(request.user)
-    requests_remaining = max(0, 3 - weekly_count)
+    requests_remaining = max(0, WEEKLY_REQUISITION_LIMIT - weekly_count)
 
     return render(request, 'requisitions/requisition_form.html', {
         'form': form,
         'formset': formset,
         'weekly_count': weekly_count,
         'requests_remaining': requests_remaining,
+        'weekly_limit': WEEKLY_REQUISITION_LIMIT,
     })
 
 
